@@ -7,9 +7,10 @@ import threading
 import time
 
 gi.require_version("Gst", "1.0")
-gi.require_version("GstVideo", "1.0")
+# Needed to draw in on_draw_overlay (apt package: python3-gi-cairo)
+gi.require_foreign("cairo")
 
-from gi.repository import Gst, GstVideo
+from gi.repository import Gst
 
 
 # Camera settings used to record the training data. 
@@ -167,9 +168,6 @@ class GStreamerPipeline:
             return Gst.FlowReturn.ERROR
 
         buffer = sample.get_buffer()
-        caps = sample.get_caps()
-
-        info = GstVideo.VideoInfo.new_from_caps(caps)
 
         # get access to the memory: The memory belongs to GStreamer, so you have to map it before reading
         success, map_info = buffer.map(Gst.MapFlags.READ)
@@ -178,15 +176,14 @@ class GStreamerPipeline:
             return Gst.FlowReturn.ERROR
 
         try:
-            stride = info.stride[0]
-            offset = info.offset[0]
+            # Bytes per row, including any padding at the end of each row.
+            stride = map_info.size // self.vision_height
 
             # turn the raw bytes onto an numpy array
             frame = np.ndarray(
                 shape=(self.vision_height, self.vision_width, 3),
                 dtype=np.uint8,
                 buffer=map_info.data,
-                offset=offset,
                 strides=(stride, 3, 1),
             ).copy()
 
