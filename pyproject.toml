@@ -1,0 +1,7 @@
+[project]
+name = "robot-ctrl"
+version = "0.1.0"
+description = "Capture image, detect target, control the car and stream the video"
+readme = "README.md"
+requires-python = ">=3.6"
+dependencies = []
