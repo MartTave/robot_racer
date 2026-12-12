@@ -13,7 +13,7 @@ default:
 # Start syncing this folder with the Jetson (resumes the session if it exists)
 [windows]
 sync:
-    @mutagen sync list {{session}} *> $null; if ($LASTEXITCODE -eq 0) { mutagen sync resume {{session}} } else { mutagen sync create --name={{session}} --ignore-vcs "{{justfile_directory()}}" "{{remote}}" }; exit $LASTEXITCODE
+    @mutagen sync list {{session}} *> $null; if ($LASTEXITCODE -eq 0) { mutagen sync resume {{session}} } else { mutagen sync create --name={{session}} --ignore-vcs --ignore=.venv "{{justfile_directory()}}" "{{remote}}" }; exit $LASTEXITCODE
 
 # Show sync status and conflicts
 sync-status:
