@@ -3,6 +3,7 @@ from collections import deque
 from typing import Deque
 
 from camera.gstreamer_pipeline import GStreamerPipeline
+from control.car_controller import CarController
 from vision.qr_detector import QRDetector
 from vision.vision_worker import VisionResult, VisionWorker
 
@@ -19,6 +20,8 @@ def main() -> None:
     parser.add_argument("--host", default="192.168.1.100",
                         help="IP address that receives the video stream")
     parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--steering-off", action="store_true",
+                        help="keep the wheels straight")
     args = parser.parse_args()
 
     # Latest vision result: written by the vision worker, read by everyone else.
@@ -35,6 +38,13 @@ def main() -> None:
         vision_height=QR_FRAME_HEIGHT,
     )
     worker = VisionWorker(pipeline, QRDetector(), results)
+    # TODO: start and stop it with the worker once its control loop is written
+    controller = CarController(
+        results,
+        frame_width=QR_FRAME_WIDTH,
+        frame_height=QR_FRAME_HEIGHT,
+        steering_off=args.steering_off,
+    )
 
     worker.start()
     try:
