@@ -10,7 +10,7 @@ QR_FRAME_WIDTH = 960
 QR_FRAME_HEIGHT = 540
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Detect QR codes and stream the annotated camera video"
     )

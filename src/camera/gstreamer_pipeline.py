@@ -5,12 +5,15 @@ import numpy as np
 import queue
 import threading
 import time
+from typing import NamedTuple, Optional
 
 gi.require_version("Gst", "1.0")
 # Needed to draw in on_draw_overlay (apt package: python3-gi-cairo)
 gi.require_foreign("cairo")
 
 from gi.repository import Gst
+
+from vision.detector_interface import Detection
 
 
 # Camera settings used to record the training data. 
@@ -22,6 +25,15 @@ TRAINING_CAMERA_PROPS = (
     "wbmode=1 "
     "saturation=0.90"
 )
+
+
+# NamedTuple rather than dataclass: the Jetson runs Python 3.6.
+class Frame(NamedTuple):
+    """One camera image on its way to the vision worker."""
+
+    frame_id: int
+    timestamp: float  # time.monotonic() when the frame was received
+    image: np.ndarray  # BGR uint8, shape (height, width, 3)
 
 
 class GStreamerPipeline:
@@ -37,18 +49,18 @@ class GStreamerPipeline:
 
     def __init__(
         self,
-        host="192.168.1.100",
-        port=5000,
-        sensor_id=0,
-        width=1920,
-        height=1080,
-        fps=30,
-        vision_width=224,
-        vision_height=128,
-        stream_width=1280,
-        stream_height=720,
-        camera_props=TRAINING_CAMERA_PROPS,
-    ):
+        host: str = "192.168.1.100",
+        port: int = 5000,
+        sensor_id: int = 0,
+        width: int = 1920,
+        height: int = 1080,
+        fps: int = 30,
+        vision_width: int = 224,
+        vision_height: int = 128,
+        stream_width: int = 1280,
+        stream_height: int = 720,
+        camera_props: str = TRAINING_CAMERA_PROPS,
+    ) -> None:
         Gst.init(None)
 
         self.host = host
@@ -67,18 +79,18 @@ class GStreamerPipeline:
         self.camera_props = camera_props
 
         # Latest frame waiting for the vision worker
-        self.frame_queue = queue.Queue(maxsize=1)
+        self.frame_queue: "queue.Queue[Frame]" = queue.Queue(maxsize=1)
 
-        # Latest detections shared with the video overlay
+        # Latest detection shared with the video overlay
         self.detection_lock = threading.Lock()
-        self.latest_detections = []
-        self.detection_timestamp = 0
+        self.latest_detection: Optional[Detection] = None
+        self.detection_timestamp = 0.0
 
         self.frame_id = 0
         self.running = False
         self.pipeline = None
 
-    def build(self):
+    def build(self) -> None:
 
         # First branch: vision processing. nvvidconv cannot output BGR, so
         # videoconvert does the final BGRx -> BGR step on the small frame.
@@ -159,7 +171,7 @@ class GStreamerPipeline:
     # Branch 1: Receive frames for detection
     # ---------------------------------------
 
-    def on_new_sample(self, sink):
+    def on_new_sample(self, sink: Gst.Element) -> Gst.FlowReturn:
 
         # take the waiting frame from the appsink
         sample = sink.emit("pull-sample")
@@ -180,7 +192,7 @@ class GStreamerPipeline:
             stride = map_info.size // self.vision_height
 
             # turn the raw bytes onto an numpy array
-            frame = np.ndarray(
+            image = np.ndarray(
                 shape=(self.vision_height, self.vision_width, 3),
                 dtype=np.uint8,
                 buffer=map_info.data,
@@ -192,16 +204,16 @@ class GStreamerPipeline:
 
         self.frame_id += 1
 
-        frame_data = {
-            "frame_id": self.frame_id,
-            "timestamp": time.monotonic(),
-            "frame": frame,
-        }
+        frame = Frame(
+            frame_id=self.frame_id,
+            timestamp=time.monotonic(),
+            image=image,
+        )
 
         # Keep only the newest frame.
         # send the frames to the queue that will be processed by the vision
         try:
-            self.frame_queue.put_nowait(frame_data)
+            self.frame_queue.put_nowait(frame)
         except queue.Full:
             try:
                 self.frame_queue.get_nowait()
@@ -209,7 +221,7 @@ class GStreamerPipeline:
                 pass
 
             try:
-                self.frame_queue.put_nowait(frame_data)
+                self.frame_queue.put_nowait(frame)
             except queue.Full:
                 pass
 
@@ -219,27 +231,35 @@ class GStreamerPipeline:
     # Called by QR/CNN detection worker
     # ---------------------------------------
 
-    # Will be used by the streaming branch to draw the detections overlays
-    def update_detections(self, detections, timestamp=None):
+    # Will be used by the streaming branch to draw the detection overlay.
+    # None means that nothing was found in the latest frame.
+    def update_detection(
+        self,
+        detection: Optional[Detection],
+        timestamp: Optional[float] = None,
+    ) -> None:
 
         with self.detection_lock:
-            self.latest_detections = detections
+            self.latest_detection = detection
             self.detection_timestamp = (
                 timestamp if timestamp is not None
                 else time.monotonic()
             )
 
     # ---------------------------------------
-    # Branch 2: Draw latest detections
+    # Branch 2: Draw latest detection
     # ---------------------------------------
 
-    def on_draw_overlay(self, overlay, context, timestamp, duration):
+    def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
         with self.detection_lock:
-            detections = list(self.latest_detections)
+            detection = self.latest_detection
             detection_timestamp = self.detection_timestamp
 
-        # Don't display old detections.
+        if detection is None:
+            return
+
+        # Don't display an old detection.
         if time.monotonic() - detection_timestamp > 0.5:
             return
 
@@ -250,42 +270,37 @@ class GStreamerPipeline:
         context.select_font_face("Sans")
         context.set_font_size(22)
 
-        for detection in detections:
+        x1, y1, x2, y2 = detection.bbox
 
-            x1, y1, x2, y2 = detection["bbox"]
+        x1 *= scale_x
+        x2 *= scale_x
+        y1 *= scale_y
+        y2 *= scale_y
 
-            x1 *= scale_x
-            x2 *= scale_x
-            y1 *= scale_y
-            y2 *= scale_y
+        # Bounding box
+        context.set_source_rgb(0.0, 1.0, 0.0)
+        context.rectangle(
+            x1,
+            y1,
+            x2 - x1,
+            y2 - y1
+        )
+        context.stroke()
 
-            label = detection.get("label", "object")
-            confidence = detection.get("confidence")
+        # Label
+        if detection.confidence is not None:
+            text = f"{detection.label} {detection.confidence:.2f}"
+        else:
+            text = detection.label
 
-            # Bounding box
-            context.set_source_rgb(0.0, 1.0, 0.0)
-            context.rectangle(
-                x1,
-                y1,
-                x2 - x1,
-                y2 - y1
-            )
-            context.stroke()
-
-            # Label
-            if confidence is not None:
-                text = f"{label} {confidence:.2f}"
-            else:
-                text = label
-
-            context.move_to(x1, max(20, y1 - 8))
-            context.show_text(text)
+        context.move_to(x1, max(20, y1 - 8))
+        context.show_text(text)
 
     # ---------------------------------------
     # Start / stop
     # ---------------------------------------
 
-    def start(self):
+    def start(self) -> None:
 
         if self.pipeline is None:
             self.build()
@@ -297,14 +312,14 @@ class GStreamerPipeline:
 
         self.running = True
 
-    def stop(self):
+    def stop(self) -> None:
 
         self.running = False
 
         if self.pipeline:
             self.pipeline.set_state(Gst.State.NULL)
 
-    def run(self):
+    def run(self) -> None:
 
         self.start()
 

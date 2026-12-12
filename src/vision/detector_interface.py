@@ -1,14 +1,39 @@
+from typing import List, NamedTuple, Optional, Tuple
+
+import numpy as np
+
+
+# NamedTuple rather than dataclass: the Jetson runs Python 3.6.
+class BoundingBox(NamedTuple):
+    """Top-left and bottom-right corners, in pixels of the vision frame."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+class Detection(NamedTuple):
+    """The object the robot follows, as found in one frame."""
+
+    bbox: BoundingBox
+    label: str  # text drawn on the video overlay
+    confidence: Optional[float] = None  # from 0 to 1
+
+    # Only set by the QR detector
+    text: Optional[str] = None  # decoded content, "" if not readable
+    corners: Optional[List[Tuple[float, float]]] = None
+
+
 class Detector:
     """Interface shared by all vision detectors."""
 
-    def detect(self, frame):
+    def detect(self, image: np.ndarray) -> Optional[Detection]:
         """
-        Detect objects in one BGR uint8 frame of shape (height, width, 3).
+        Find the object to follow in one BGR uint8 image of shape
+        (height, width, 3).
 
-        Returns a list of dicts, empty if nothing was found:
-            "bbox":       (x1, y1, x2, y2) in pixels of the given frame
-            "label":      text drawn on the video overlay
-            "confidence": float from 0 to 1 (optional)
-        Detectors may add further keys.
+        Returns None if nothing was found. A detector that finds several
+        candidates must choose one.
         """
         raise NotImplementedError
