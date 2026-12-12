@@ -1,9 +1,9 @@
 import queue
 import threading
 import traceback
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Deque, Optional
 
-from vision.detector_interface import Detector
+from vision.detector_interface import Detection, Detector
 
 if TYPE_CHECKING:
     # Only for the type hint: importing it for real requires GStreamer.
@@ -11,11 +11,24 @@ if TYPE_CHECKING:
 
 
 class VisionWorker:
-    """Runs a detector on the newest camera frame in a background thread."""
+    """
+    Runs a detector on the newest camera frame in a background thread.
 
-    def __init__(self, pipeline: "GStreamerPipeline", detector: Detector) -> None:
+    Each result is appended to detections, a deque(maxlen=1) that therefore
+    only holds the latest one: None if nothing was found in the frame.
+    Consumers read detections[-1] and must never remove it. They should also
+    check the timestamp, which stops advancing if the vision stalls.
+    """
+
+    def __init__(
+        self,
+        pipeline: "GStreamerPipeline",
+        detector: Detector,
+        detections: Deque[Optional[Detection]],
+    ) -> None:
         self.pipeline = pipeline
         self.detector = detector
+        self.detections = detections
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -34,8 +47,8 @@ class VisionWorker:
                 except queue.Empty:
                     continue
 
-                detection = self.detector.detect(frame.image)
-                self.pipeline.update_detection(detection, frame.timestamp)
+                detection = self.detector.detect(frame.image, frame.timestamp)
+                self.detections.append(detection)
         except Exception:
             # Don't keep running without vision: make pipeline.run() return.
             traceback.print_exc()

@@ -3,9 +3,8 @@ import gi
 import cv2
 import numpy as np
 import queue
-import threading
 import time
-from typing import NamedTuple, Optional
+from typing import Deque, NamedTuple, Optional
 
 gi.require_version("Gst", "1.0")
 # Needed to draw in on_draw_overlay (apt package: python3-gi-cairo)
@@ -49,6 +48,7 @@ class GStreamerPipeline:
 
     def __init__(
         self,
+        detections: Deque[Optional[Detection]],
         host: str = "192.168.1.100",
         port: int = 5000,
         sensor_id: int = 0,
@@ -81,10 +81,8 @@ class GStreamerPipeline:
         # Latest frame waiting for the vision worker
         self.frame_queue: "queue.Queue[Frame]" = queue.Queue(maxsize=1)
 
-        # Latest detection shared with the video overlay
-        self.detection_lock = threading.Lock()
-        self.latest_detection: Optional[Detection] = None
-        self.detection_timestamp = 0.0
+        # Latest detection, written by the vision worker. Only read here.
+        self.detections = detections
 
         self.frame_id = 0
         self.running = False
@@ -228,39 +226,18 @@ class GStreamerPipeline:
         return Gst.FlowReturn.OK
 
     # ---------------------------------------
-    # Called by QR/CNN detection worker
-    # ---------------------------------------
-
-    # Will be used by the streaming branch to draw the detection overlay.
-    # None means that nothing was found in the latest frame.
-    def update_detection(
-        self,
-        detection: Optional[Detection],
-        timestamp: Optional[float] = None,
-    ) -> None:
-
-        with self.detection_lock:
-            self.latest_detection = detection
-            self.detection_timestamp = (
-                timestamp if timestamp is not None
-                else time.monotonic()
-            )
-
-    # ---------------------------------------
     # Branch 2: Draw latest detection
     # ---------------------------------------
 
     def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
-        with self.detection_lock:
-            detection = self.latest_detection
-            detection_timestamp = self.detection_timestamp
+        detection = self.detections[-1]
 
         if detection is None:
             return
 
         # Don't display an old detection.
-        if time.monotonic() - detection_timestamp > 0.5:
+        if time.monotonic() - detection.timestamp > 0.5:
             return
 
         scale_x = self.stream_width / self.vision_width

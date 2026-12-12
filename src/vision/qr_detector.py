@@ -12,7 +12,7 @@ class QRDetector(Detector):
     def __init__(self) -> None:
         self.detector = cv2.QRCodeDetector()
 
-    def detect(self, image: np.ndarray) -> Optional[Detection]:
+    def detect(self, image: np.ndarray, timestamp: float) -> Optional[Detection]:
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
         try:
@@ -30,6 +30,7 @@ class QRDetector(Detector):
         x2, y2 = corners.max(axis=0)
 
         return Detection(
+            timestamp=timestamp,
             bbox=BoundingBox(float(x1), float(y1), float(x2), float(y2)),
             label=text or "QR (unreadable)",
             text=text,

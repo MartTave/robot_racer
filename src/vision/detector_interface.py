@@ -16,6 +16,7 @@ class BoundingBox(NamedTuple):
 class Detection(NamedTuple):
     """The object the robot follows, as found in one frame."""
 
+    timestamp: float  # time.monotonic() when the frame was received
     bbox: BoundingBox
     label: str  # text drawn on the video overlay
     confidence: Optional[float] = None  # from 0 to 1
@@ -28,10 +29,11 @@ class Detection(NamedTuple):
 class Detector:
     """Interface shared by all vision detectors."""
 
-    def detect(self, image: np.ndarray) -> Optional[Detection]:
+    def detect(self, image: np.ndarray, timestamp: float) -> Optional[Detection]:
         """
         Find the object to follow in one BGR uint8 image of shape
-        (height, width, 3).
+        (height, width, 3). The timestamp of the frame is copied to the
+        detection.
 
         Returns None if nothing was found. A detector that finds several
         candidates must choose one.

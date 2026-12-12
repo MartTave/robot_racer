@@ -1,6 +1,9 @@
 import argparse
+from collections import deque
+from typing import Deque, Optional
 
 from camera.gstreamer_pipeline import GStreamerPipeline
+from vision.detector_interface import Detection
 from vision.qr_detector import QRDetector
 from vision.vision_worker import VisionWorker
 
@@ -19,13 +22,17 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5000)
     args = parser.parse_args()
 
+    # Latest detection: written by the vision worker, read by everyone else
+    detections: Deque[Optional[Detection]] = deque([None], maxlen=1)
+
     pipeline = GStreamerPipeline(
+        detections,
         host=args.host,
         port=args.port,
         vision_width=QR_FRAME_WIDTH,
         vision_height=QR_FRAME_HEIGHT,
     )
-    worker = VisionWorker(pipeline, QRDetector())
+    worker = VisionWorker(pipeline, QRDetector(), detections)
 
     worker.start()
     try:
