@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import queue
 import time
-from typing import Deque, NamedTuple, Optional
+from typing import Deque, NamedTuple
 
 gi.require_version("Gst", "1.0")
 # Needed to draw in on_draw_overlay (apt package: python3-gi-cairo)
@@ -12,7 +12,7 @@ gi.require_foreign("cairo")
 
 from gi.repository import Gst
 
-from vision.detector_interface import Detection
+from vision.vision_worker import VisionResult
 
 
 # Camera settings used to record the training data. 
@@ -48,7 +48,7 @@ class GStreamerPipeline:
 
     def __init__(
         self,
-        detections: Deque[Optional[Detection]],
+        results: Deque[VisionResult],
         host: str = "192.168.1.100",
         port: int = 5000,
         sensor_id: int = 0,
@@ -81,8 +81,8 @@ class GStreamerPipeline:
         # Latest frame waiting for the vision worker
         self.frame_queue: "queue.Queue[Frame]" = queue.Queue(maxsize=1)
 
-        # Latest detection, written by the vision worker. Only read here.
-        self.detections = detections
+        # Latest vision result, written by the vision worker. Only read here.
+        self.results = results
 
         self.frame_id = 0
         self.running = False
@@ -231,13 +231,14 @@ class GStreamerPipeline:
 
     def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
-        detection = self.detections[-1]
+        result = self.results[-1]
+        detection = result.detection
 
         if detection is None:
             return
 
         # Don't display an old detection.
-        if time.monotonic() - detection.timestamp > 0.5:
+        if time.monotonic() - result.timestamp > 0.5:
             return
 
         scale_x = self.stream_width / self.vision_width

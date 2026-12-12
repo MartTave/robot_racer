@@ -1,11 +1,10 @@
 import argparse
 from collections import deque
-from typing import Deque, Optional
+from typing import Deque
 
 from camera.gstreamer_pipeline import GStreamerPipeline
-from vision.detector_interface import Detection
 from vision.qr_detector import QRDetector
-from vision.vision_worker import VisionWorker
+from vision.vision_worker import VisionResult, VisionWorker
 
 # QR codes need more detail than the 224x128 frames used by the CNN.
 # Larger: readable from further away. Smaller: faster detection.
@@ -22,17 +21,20 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5000)
     args = parser.parse_args()
 
-    # Latest detection: written by the vision worker, read by everyone else
-    detections: Deque[Optional[Detection]] = deque([None], maxlen=1)
+    # Latest vision result: written by the vision worker, read by everyone else.
+    # Starts with an infinitely old, empty result so that it is never empty.
+    results: Deque[VisionResult] = deque(
+        [VisionResult(timestamp=float("-inf"), detection=None)], maxlen=1
+    )
 
     pipeline = GStreamerPipeline(
-        detections,
+        results,
         host=args.host,
         port=args.port,
         vision_width=QR_FRAME_WIDTH,
         vision_height=QR_FRAME_HEIGHT,
     )
-    worker = VisionWorker(pipeline, QRDetector(), detections)
+    worker = VisionWorker(pipeline, QRDetector(), results)
 
     worker.start()
     try:

@@ -1,7 +1,7 @@
 import queue
 import threading
 import traceback
-from typing import TYPE_CHECKING, Deque, Optional
+from typing import TYPE_CHECKING, Deque, NamedTuple, Optional
 
 from vision.detector_interface import Detection, Detector
 
@@ -10,25 +10,32 @@ if TYPE_CHECKING:
     from camera.gstreamer_pipeline import GStreamerPipeline
 
 
+class VisionResult(NamedTuple):
+    """Outcome of one processed frame, published even if nothing was found."""
+
+    timestamp: float  # time.monotonic() when the frame was received
+    detection: Optional[Detection]  # None if nothing was found
+
+
 class VisionWorker:
     """
     Runs a detector on the newest camera frame in a background thread.
 
-    Each result is appended to detections, a deque(maxlen=1) that therefore
-    only holds the latest one: None if nothing was found in the frame.
-    Consumers read detections[-1] and must never remove it. They should also
-    check the timestamp, which stops advancing if the vision stalls.
+    Each result is appended to results, a deque(maxlen=1) that therefore only
+    holds the latest one. Consumers read results[-1] and must never remove it.
+    They should also check the timestamp, which stops advancing if the vision
+    stalls.
     """
 
     def __init__(
         self,
         pipeline: "GStreamerPipeline",
         detector: Detector,
-        detections: Deque[Optional[Detection]],
+        results: Deque[VisionResult],
     ) -> None:
         self.pipeline = pipeline
         self.detector = detector
-        self.detections = detections
+        self.results = results
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -47,8 +54,8 @@ class VisionWorker:
                 except queue.Empty:
                     continue
 
-                detection = self.detector.detect(frame.image, frame.timestamp)
-                self.detections.append(detection)
+                detection = self.detector.detect(frame.image)
+                self.results.append(VisionResult(frame.timestamp, detection))
         except Exception:
             # Don't keep running without vision: make pipeline.run() return.
             traceback.print_exc()
