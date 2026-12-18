@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import queue
 import time
-from typing import Deque, NamedTuple
+from typing import Deque, NamedTuple, Sequence, Tuple
 
 gi.require_version("Gst", "1.0")
 # Needed to draw in on_draw_overlay (apt package: python3-gi-cairo)
@@ -12,6 +12,8 @@ gi.require_foreign("cairo")
 
 from gi.repository import Gst
 
+from control.state_estimate import StateEstimate
+from vision.detector_interface import BoundingBox
 from vision.vision_worker import VisionResult
 
 
@@ -49,6 +51,7 @@ class GStreamerPipeline:
     def __init__(
         self,
         model_detections: Deque[VisionResult],
+        state_estimates: Deque[StateEstimate],
         host: str = "192.168.1.100",
         port: int = 5000,
         sensor_id: int = 0,
@@ -83,6 +86,9 @@ class GStreamerPipeline:
 
         # Latest vision result, written by the vision worker. Only read here.
         self.model_detections = model_detections
+
+        # Latest state estimate, written by the car controller. Only read here.
+        self.state_estimates = state_estimates
 
         self.frame_id = 0
         self.running = False
@@ -226,53 +232,72 @@ class GStreamerPipeline:
         return Gst.FlowReturn.OK
 
     # ---------------------------------------
-    # Branch 2: Draw latest detection
+    # Branch 2: Draw latest detection and state estimate
     # ---------------------------------------
 
     def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
-        model_detection = self.model_detections[-1]
-        detection = model_detection.detection
-
-        if detection is None:
-            return
-
-        # Don't display an old detection.
-        if time.monotonic() - model_detection.timestamp > 0.5:
-            return
-
-        scale_x = self.stream_width / self.vision_width
-        scale_y = self.stream_height / self.vision_height
+        # Don't display old results.
+        oldest = time.monotonic() - 0.5
 
         context.set_line_width(3)
         context.select_font_face("Sans")
         context.set_font_size(22)
 
-        x1, y1, x2, y2 = detection.bbox
+        # Model detection: solid green, label above the box
+        model_detection = self.model_detections[-1]
+        detection = model_detection.detection
 
-        x1 *= scale_x
-        x2 *= scale_x
-        y1 *= scale_y
-        y2 *= scale_y
+        if detection is not None and model_detection.timestamp >= oldest:
+            if detection.confidence is not None:
+                text = f"{detection.label} {detection.confidence:.2f}"
+            else:
+                text = detection.label
 
-        # Bounding box
-        context.set_source_rgb(0.0, 1.0, 0.0)
+            x1, y1, _, _ = self._draw_box(context, detection.bbox, (0.0, 1.0, 0.0))
+            context.move_to(x1, max(20, y1 - 8))
+            context.show_text(text)
+
+        # State estimate: dashed magenta, label below the box. Drawn last, so
+        # that the detection shows through the gaps when the boxes coincide.
+        state_estimate = self.state_estimates[-1]
+        estimate = state_estimate.detection
+
+        if estimate is not None and state_estimate.timestamp >= oldest:
+            x1, _, _, y2 = self._draw_box(
+                context, estimate.bbox, (1.0, 0.0, 1.0), dash=(12, 12)
+            )
+            context.move_to(x1, min(self.stream_height - 8, y2 + 24))
+            context.show_text("estimate")
+
+    def _draw_box(
+        self,
+        context,
+        bbox: BoundingBox,
+        color: Tuple[float, float, float],
+        dash: Sequence[float] = (),
+    ) -> BoundingBox:
+        """
+        Draw a box given in vision frame pixels, with a solid line if dash is
+        empty. Returns the box in stream pixels.
+        """
+        scale_x = self.stream_width / self.vision_width
+        scale_y = self.stream_height / self.vision_height
+
+        x1, y1, x2, y2 = bbox
+        scaled = BoundingBox(x1 * scale_x, y1 * scale_y, x2 * scale_x, y2 * scale_y)
+
+        context.set_source_rgb(*color)
+        context.set_dash(dash)
         context.rectangle(
-            x1,
-            y1,
-            x2 - x1,
-            y2 - y1
+            scaled.x1,
+            scaled.y1,
+            scaled.x2 - scaled.x1,
+            scaled.y2 - scaled.y1,
         )
         context.stroke()
 
-        # Label
-        if detection.confidence is not None:
-            text = f"{detection.label} {detection.confidence:.2f}"
-        else:
-            text = detection.label
-
-        context.move_to(x1, max(20, y1 - 8))
-        context.show_text(text)
+        return scaled
 
     # ---------------------------------------
     # Start / stop

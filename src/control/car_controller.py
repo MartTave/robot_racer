@@ -6,6 +6,7 @@ from typing import Deque, NamedTuple, Optional
 
 from jetracer.nvidia_racecar import NvidiaRacecar
 
+from control.state_estimate import StateEstimate
 from vision.detector_interface import Detection
 from vision.vision_worker import VisionResult
 
@@ -29,6 +30,7 @@ class CarController:
     def __init__(
         self,
         model_detections: Deque[VisionResult],
+        state_estimates: Deque[StateEstimate],
         frame_width: int,
         frame_height: int,
         stop_area: float = 0.2,
@@ -45,6 +47,8 @@ class CarController:
         Args:
             model_detections: latest vision result, written by the vision worker. Only
                 read here.
+            state_estimates: latest state estimate, a deque(maxlen=1) written
+                here at each control iteration, for the video overlay.
             frame_width: width of the vision frame, in pixels.
             frame_height: height of the vision frame, in pixels.
             stop_area: stop when the bounding box covers this fraction of the
@@ -62,6 +66,7 @@ class CarController:
             lost_timeout_ms: stop if the object has not been seen for this long.
         """
         self.model_detections = model_detections
+        self.state_estimates = state_estimates
         self.frame_width = frame_width
         self.frame_height = frame_height
         self.stop_area = stop_area
@@ -112,8 +117,10 @@ class CarController:
                     self._update_estimate(model_detection)
 
                 if self.estimate is None or self._is_target_lost():
+                    self._publish_estimate(None)
                     self._stop_car()
                 else:
+                    self._publish_estimate(self.estimate)
                     self._send_command(self._compute_command(self.estimate))
         except Exception:
             traceback.print_exc()
@@ -143,6 +150,10 @@ class CarController:
 
         self.estimate = model_detection.detection
         self.last_seen_time = model_detection.timestamp
+
+    def _publish_estimate(self, estimate: Optional[Detection]) -> None:
+        """Share the estimate used for control, None if the target is lost."""
+        self.state_estimates.append(StateEstimate(time.monotonic(), estimate))
 
     def _is_target_lost(self) -> bool:
         """True if the object has not been seen for too long."""

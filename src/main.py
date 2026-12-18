@@ -5,6 +5,7 @@ from typing import Deque
 
 from camera.gstreamer_pipeline import GStreamerPipeline
 from control.car_controller import CarController
+from control.state_estimate import StateEstimate
 from vision.qr_detector import QRDetector
 from vision.vision_worker import VisionResult, VisionWorker
 
@@ -33,8 +34,14 @@ def main() -> None:
         [VisionResult(timestamp=float("-inf"), detection=None)], maxlen=1
     )
 
+    # Latest state estimate: written by the car controller, drawn on the video.
+    state_estimates: Deque[StateEstimate] = deque(
+        [StateEstimate(timestamp=float("-inf"), detection=None)], maxlen=1
+    )
+
     pipeline = GStreamerPipeline(
         model_detections,
+        state_estimates,
         host=args.host,
         port=args.port,
         vision_width=QR_FRAME_WIDTH,
@@ -43,6 +50,7 @@ def main() -> None:
     worker = VisionWorker(pipeline, QRDetector(), model_detections)
     controller = CarController(
         model_detections,
+        state_estimates,
         frame_width=QR_FRAME_WIDTH,
         frame_height=QR_FRAME_HEIGHT,
         steering_off=args.steering_off,
