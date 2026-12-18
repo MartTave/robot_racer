@@ -18,7 +18,7 @@ class Command(NamedTuple):
     steering: float  # from -1 (full left) to 1 (full right)
 
 
-class CarController:
+class TargetTracker:
     """
     Follows the detected object, in a background thread at a fixed rate.
 
@@ -138,12 +138,10 @@ class CarController:
                     self._update_filter(model_detection)
 
                 estimate = self.filter.predict(time.monotonic())
-                if estimate is None or self._is_target_lost():
-                    self._publish_estimate(None)
-                    self._stop_car()
-                else:
-                    self._publish_estimate(estimate)
-                    self._send_command(self._compute_command(estimate))
+                if self._is_target_lost():
+                    estimate = None
+                self._publish_estimate(estimate)
+                self._control(estimate)
         except Exception:
             traceback.print_exc()
         finally:
@@ -178,6 +176,13 @@ class CarController:
     # ---------------------------------------
     # Control
     # ---------------------------------------
+
+    def _control(self, estimate: Optional[Detection]) -> None:
+        """Drive the car, given where the object is, None if it is lost."""
+        if estimate is None:
+            self._stop_car()
+        else:
+            self._send_command(self._compute_command(estimate))
 
     def _front_error(self, detection: Detection) -> float:
         """

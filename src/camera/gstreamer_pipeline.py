@@ -87,7 +87,7 @@ class GStreamerPipeline:
         # Latest vision result, written by the vision worker. Only read here.
         self.model_detections = model_detections
 
-        # Latest state estimate, written by the car controller. Only read here.
+        # Latest state estimate, written by the controller. Only read here.
         self.state_estimates = state_estimates
 
         self.frame_id = 0

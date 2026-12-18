@@ -4,9 +4,10 @@ from collections import deque
 from typing import Deque, Tuple
 
 from camera.gstreamer_pipeline import GStreamerPipeline
-from control.car_controller import CarController
 from control.gamepad import Gamepad
+from control.run_and_stop import RunAndStop
 from control.state_estimate import StateEstimate
+from control.target_tracker import TargetTracker
 from vision.detector_interface import Detector
 from vision.vision_worker import VisionResult, VisionWorker
 
@@ -31,15 +32,20 @@ def create_detector(name: str) -> Tuple[Detector, int, int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Follow a target or a QR code and stream the annotated camera video"
+        description="Drive using a target or a QR code and stream the annotated camera video",
+        formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--host", default="192.168.1.100",
                         help="IP address that receives the video stream")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--detector", choices=["target", "qr"], default="target",
-                        help="object to follow: target (CNN) or QR code (default: target)")
-    parser.add_argument("--steering-off", action="store_true",
-                        help="keep the wheels straight")
+                        help="object to detect: target (CNN) or QR code (default: target)")
+    parser.add_argument("--mode", choices=["target_tracker", "steering_off", "run_and_stop"],
+                        default="target_tracker",
+                        help="target_tracker: follow the object (default)\n"
+                             "steering_off: same, but keep the wheels straight\n"
+                             "run_and_stop: drive straight at a fixed speed, stop when\n"
+                             "the object is detected")
     parser.add_argument("--motors-off", action="store_true",
                         help="run everything but do not move the car")
     args = parser.parse_args()
@@ -53,7 +59,7 @@ def main() -> None:
         [VisionResult(timestamp=float("-inf"), detection=None)], maxlen=1
     )
 
-    # Latest state estimate: written by the car controller, drawn on the video.
+    # Latest state estimate: written by the controller, drawn on the video.
     state_estimates: Deque[StateEstimate] = deque(
         [StateEstimate(timestamp=float("-inf"), detection=None)], maxlen=1
     )
@@ -67,12 +73,13 @@ def main() -> None:
         vision_height=frame_height,
     )
     worker = VisionWorker(pipeline, detector, model_detections)
-    controller = CarController(
+    controller_class = RunAndStop if args.mode == "run_and_stop" else TargetTracker
+    controller = controller_class(
         model_detections,
         state_estimates,
         frame_width=frame_width,
         frame_height=frame_height,
-        steering_off=args.steering_off,
+        steering_off=args.mode == "steering_off",
         motors_off=args.motors_off,
         control_period_ms=20,
     )
