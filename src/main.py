@@ -23,6 +23,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--steering-off", action="store_true",
                         help="keep the wheels straight")
+    parser.add_argument("--motors-off", action="store_true",
+                        help="run everything but do not move the car")
     args = parser.parse_args()
 
     # Latest vision result: written by the vision worker, read by everyone else.
@@ -44,6 +46,7 @@ def main() -> None:
         frame_width=QR_FRAME_WIDTH,
         frame_height=QR_FRAME_HEIGHT,
         steering_off=args.steering_off,
+        motors_off=args.motors_off,
     )
 
     # Exit like Ctrl+C if the process is killed or the SSH connection drops.

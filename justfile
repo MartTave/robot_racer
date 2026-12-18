@@ -25,9 +25,9 @@ sync-status:
 sync-stop:
     mutagen sync terminate {{session}}
 
-# Start the program on the Jetson and stream the video to host (Ctrl+C to stop)
-run host:
-    ssh -t {{jetson}} 'cd {{folder}} && PATH=$HOME/.local/bin:$PATH uv run src/main.py --host {{host}}'
+# Start the program on the Jetson and stream the video to host (Ctrl+C to stop). Extra args go to main.py, e.g. --motors-off
+run host *args:
+    ssh -t {{jetson}} 'cd {{folder}} && PATH=$HOME/.local/bin:$PATH uv run src/main.py --host {{host}} {{args}}'
 
 # Show the video stream on this PC (needs GStreamer; start before or after `just run`)
 [windows]

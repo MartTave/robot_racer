@@ -33,6 +33,7 @@ class CarController:
         frame_height: int,
         stop_area: float = 0.2,
         steering_off: bool = False,
+        motors_off: bool = False,
         control_period_ms: int = 50,
         kp_steering: float = 1.0,
         kd_steering: float = 0.0,
@@ -50,6 +51,8 @@ class CarController:
                 frame, above 0 and up to 1.
             steering_off: keep the wheels straight, to test the speed control
                 alone.
+            motors_off: compute the commands but do not apply them (neither
+                throttle nor steering).
             control_period_ms: time between two iterations of the control loop.
             kp_steering: proportional gain of the steering PD controller.
             kd_steering: derivative gain of the steering PD controller.
@@ -63,6 +66,7 @@ class CarController:
         self.frame_height = frame_height
         self.stop_area = stop_area
         self.steering_off = steering_off
+        self.motors_off = motors_off
         self.control_period_ms = control_period_ms
         self.kp_steering = kp_steering
         self.kd_steering = kd_steering
@@ -190,7 +194,9 @@ class CarController:
     # ---------------------------------------
 
     def _send_command(self, command: Command) -> None:
-        """Apply a command to the motors."""
+        """Apply a command to the motors, unless they are disabled."""
+        if self.motors_off:
+            return
         self.car.steering = command.steering
         self.car.throttle = command.speed
 
