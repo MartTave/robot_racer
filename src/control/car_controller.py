@@ -6,6 +6,7 @@ from typing import Deque, NamedTuple, Optional
 
 from jetracer.nvidia_racecar import NvidiaRacecar
 
+from control.kalman_filter import BoxKalmanFilter
 from control.state_estimate import StateEstimate
 from vision.detector_interface import Detection
 from vision.vision_worker import VisionResult
@@ -41,7 +42,7 @@ class CarController:
         kd_steering: float = 0.0,
         kp_speed: float = 0.2,
         throttle_gain: float = 0.1,
-        lost_timeout_ms: int = 500,
+        lost_timeout_ms: int = 300,
     ) -> None:
         """
         Args:
@@ -81,12 +82,10 @@ class CarController:
 
         # Timestamp of the last processed result, to process each only once
         self.last_result_time = float("-inf")
-        # Timestamp of the last result that contained a detection
+        # Timestamp of the last detection accepted by the filter
         self.last_seen_time = float("-inf")
-        # Estimated state of the object. Raw detection until there is a filter.
-        self.estimate: Optional[Detection] = None
-        # Derivative of the side error, per second
-        self.side_error_rate = 0.0
+        # Estimates the current position of the object
+        self.filter = BoxKalmanFilter(frame_width, frame_height)
 
         self.car = NvidiaRacecar()
         # Command.speed is directly the motor power, throttle_gain caps it
@@ -107,21 +106,23 @@ class CarController:
 
     def _run(self) -> None:
         """
-        Control loop: update the estimate, then send a command.
+        Control loop: update the filter, predict where the object is now, then
+        send a command.
         Must stop the car on exit, even after an exception.
         """
         try:
             while not self.stop_event.wait(self.control_period_ms / 1000):
                 model_detection = self.model_detections[-1]
                 if model_detection.timestamp > self.last_result_time:
-                    self._update_estimate(model_detection)
+                    self._update_filter(model_detection)
 
-                if self.estimate is None or self._is_target_lost():
+                estimate = self.filter.predict(time.monotonic())
+                if estimate is None or self._is_target_lost():
                     self._publish_estimate(None)
                     self._stop_car()
                 else:
-                    self._publish_estimate(self.estimate)
-                    self._send_command(self._compute_command(self.estimate))
+                    self._publish_estimate(estimate)
+                    self._send_command(self._compute_command(estimate))
         except Exception:
             traceback.print_exc()
         finally:
@@ -131,25 +132,19 @@ class CarController:
     # State estimation
     # ---------------------------------------
 
-    def _update_estimate(self, model_detection: VisionResult) -> None:
-        """Process a new model detection, with or without a detection."""
+    def _update_filter(self, model_detection: VisionResult) -> None:
+        """Process a new vision result, with or without a detection."""
         self.last_result_time = model_detection.timestamp
         if model_detection.detection is None:
-            return  # keep the last estimate until the target is lost
+            return  # keep predicting until the target is lost
 
         dt = model_detection.timestamp - self.last_seen_time
-        if self.estimate is None or dt > self.lost_timeout_ms / 1000:
-            # First detection, or the previous one is too old to compare with
-            self.side_error_rate = 0.0
-        else:
-            change = (
-                self._side_error(model_detection.detection)
-                - self._side_error(self.estimate)
-            )
-            self.side_error_rate = change / dt
+        if dt > self.lost_timeout_ms / 1000:
+            # First detection, or the track is too old to be continued
+            self.filter.reset()
 
-        self.estimate = model_detection.detection
-        self.last_seen_time = model_detection.timestamp
+        if self.filter.update(model_detection.detection, model_detection.timestamp):
+            self.last_seen_time = model_detection.timestamp
 
     def _publish_estimate(self, estimate: Optional[Detection]) -> None:
         """Share the estimate used for control, None if the target is lost."""
@@ -186,6 +181,10 @@ class CarController:
         center_x = (bbox.x1 + bbox.x2) / 2
         return 2 * center_x / self.frame_width - 1
 
+    def _side_error_rate(self) -> float:
+        """Derivative of the side error, per second."""
+        return 2 * self.filter.velocity_x / self.frame_width
+
     def _compute_command(self, detection: Detection) -> Command:
         """P controller for the speed, PD controller for the steering."""
         # Never negative: the car does not reverse when it is too close
@@ -197,7 +196,7 @@ class CarController:
         else:
             steering = (
                 self.kp_steering * self._side_error(detection)
-                + self.kd_steering * self.side_error_rate
+                + self.kd_steering * self._side_error_rate()
             )
             steering = max(-1.0, min(steering, 1.0))
 

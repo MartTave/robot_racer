@@ -55,6 +55,7 @@ def main() -> None:
         frame_height=QR_FRAME_HEIGHT,
         steering_off=args.steering_off,
         motors_off=args.motors_off,
+        control_period_ms=20,
     )
 
     # Exit like Ctrl+C if the process is killed or the SSH connection drops.

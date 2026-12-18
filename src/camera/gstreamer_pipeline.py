@@ -244,10 +244,17 @@ class GStreamerPipeline:
         context.select_font_face("Sans")
         context.set_font_size(22)
 
-        # Model detection: solid green, label above the box
         model_detection = self.model_detections[-1]
         detection = model_detection.detection
 
+        # Rate of the vision, in the top left corner
+        sample_rate = model_detection.sample_rate
+        if sample_rate is not None and model_detection.timestamp >= oldest:
+            context.set_source_rgb(0.0, 1.0, 0.0)
+            context.move_to(10, 30)
+            context.show_text(f"vision: {sample_rate:.1f} Hz")
+
+        # Model detection: solid green, label above the box
         if detection is not None and model_detection.timestamp >= oldest:
             if detection.confidence is not None:
                 text = f"{detection.label} {detection.confidence:.2f}"
