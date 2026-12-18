@@ -3,7 +3,9 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 # Mutagen is installed in ~/bin, which is not on PATH in every terminal
 export PATH := home_directory() / "bin" + (if os() == "windows" { ";" } else { ":" }) + env("PATH")
 
-jetson  := "jetson@jetson.local"
+# Jetson address (hostname or IP). Override it before the recipe name: `just ip=192.168.1.42 sync`
+ip      := "jetson.local"
+jetson  := "jetson@" + ip
 folder  := "~/robot_ctrl"
 remote  := jetson + ":" + folder
 session := "robot-racer"
@@ -12,10 +14,14 @@ session := "robot-racer"
 default:
     @just --list
 
-# Start syncing this folder with the Jetson (resumes the session if it exists)
+# Start syncing this folder with the Jetson (resumes the session if it exists, recreates it if the address changed). Use another address with `just ip=<address> sync`
 [windows]
 sync:
-    @mutagen sync list {{session}} *> $null; if ($LASTEXITCODE -eq 0) { mutagen sync resume {{session}} } else { mutagen sync create --name={{session}} --ignore-vcs --ignore=.venv "{{justfile_directory()}}" "{{remote}}" }; exit $LASTEXITCODE
+    @$current = mutagen sync list --template '{{{{range .}}{{{{.Beta.User}}@{{{{.Beta.Host}}{{{{end}}' {{session}} 2>$null; \
+    if ($current -eq '{{jetson}}') { mutagen sync resume {{session}}; exit $LASTEXITCODE }; \
+    if ($current) { mutagen sync terminate {{session}}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }; \
+    mutagen sync create --name={{session}} --ignore-vcs --ignore=.venv "{{justfile_directory()}}" "{{remote}}"; \
+    exit $LASTEXITCODE
 
 # Show sync status and conflicts
 sync-status:
@@ -25,7 +31,7 @@ sync-status:
 sync-stop:
     mutagen sync terminate {{session}}
 
-# Start the program on the Jetson and stream the video to host (Ctrl+C to stop). Extra args go to main.py, e.g. --detector target --motors-off
+# Start the program on the Jetson and stream the video to host (Ctrl+C to stop). Extra args go to main.py, e.g. --detector target --motors-off. Use another address with `just ip=<address> run ...`
 run host *args:
     ssh -t {{jetson}} 'cd {{folder}} && PATH=$HOME/.local/bin:$PATH uv run src/main.py --host {{host}} {{args}}'
 

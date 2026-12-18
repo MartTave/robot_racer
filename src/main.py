@@ -5,6 +5,7 @@ from typing import Deque, Tuple
 
 from camera.gstreamer_pipeline import GStreamerPipeline
 from control.car_controller import CarController
+from control.gamepad import Gamepad
 from control.state_estimate import StateEstimate
 from vision.detector_interface import Detector
 from vision.vision_worker import VisionResult, VisionWorker
@@ -35,8 +36,8 @@ def main() -> None:
     parser.add_argument("--host", default="192.168.1.100",
                         help="IP address that receives the video stream")
     parser.add_argument("--port", type=int, default=5000)
-    parser.add_argument("--detector", choices=["target", "qr"], default="qr",
-                        help="object to follow: target (CNN) or QR code (default: qr)")
+    parser.add_argument("--detector", choices=["target", "qr"], default="target",
+                        help="object to follow: target (CNN) or QR code (default: target)")
     parser.add_argument("--steering-off", action="store_true",
                         help="keep the wheels straight")
     parser.add_argument("--motors-off", action="store_true",
@@ -76,6 +77,12 @@ def main() -> None:
         control_period_ms=20,
     )
 
+    # X button: stop / start the motors. They also stop if the gamepad is lost.
+    gamepad = Gamepad(
+        on_x_pressed=controller.toggle_motors,
+        on_disconnected=controller.force_stop,
+    )
+
     # Exit like Ctrl+C if the process is killed or the SSH connection drops.
     # Otherwise the motors would keep running with their last command.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
@@ -84,10 +91,12 @@ def main() -> None:
     try:
         worker.start()
         controller.start()
+        gamepad.start()
         pipeline.run()  # blocks until Ctrl+C or an error
     finally:
         controller.stop()
         worker.stop()
+        gamepad.stop()
 
 
 if __name__ == "__main__":

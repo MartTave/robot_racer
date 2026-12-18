@@ -34,14 +34,14 @@ class CarController:
         state_estimates: Deque[StateEstimate],
         frame_width: int,
         frame_height: int,
-        stop_area: float = 0.2,
+        stop_area: float = 0.15,
         steering_off: bool = False,
         motors_off: bool = False,
         control_period_ms: int = 50,
-        kp_steering: float = 1.0,
+        kp_steering: float = 1.1,
         kd_steering: float = 0.0,
-        kp_speed: float = 0.2,
-        throttle_gain: float = 0.1,
+        kp_speed: float = 0.15,
+        throttle_gain: float = 0.15,
         lost_timeout_ms: int = 300,
     ) -> None:
         """
@@ -87,6 +87,9 @@ class CarController:
         # Estimates the current position of the object
         self.filter = BoxKalmanFilter(frame_width, frame_height)
 
+        # True while the user holds the car stopped, see toggle_motors()
+        self.force_stopped = False
+
         self.car = NvidiaRacecar()
         # Command.speed is directly the motor power, throttle_gain caps it
         self.car.throttle_gain = 1.0
@@ -103,6 +106,24 @@ class CarController:
         """End the control loop and stop the car."""
         self.stop_event.set()
         self.thread.join(timeout=2.0)
+
+    # These two only set a flag, applied by the control loop at its next
+    # iteration: the motors must not be accessed from several threads.
+
+    def toggle_motors(self) -> None:
+        """Force the car to stop, or let it drive again."""
+        self.force_stopped = not self.force_stopped
+        if self.force_stopped:
+            print("Motors stopped", flush=True)
+        elif self.motors_off:
+            print("Motors still disabled by --motors-off", flush=True)
+        else:
+            print("Motors started", flush=True)
+
+    def force_stop(self) -> None:
+        """Force the car to stop, until the next toggle_motors()."""
+        self.force_stopped = True
+        print("Motors stopped", flush=True)
 
     def _run(self) -> None:
         """
@@ -209,6 +230,9 @@ class CarController:
     def _send_command(self, command: Command) -> None:
         """Apply a command to the motors, unless they are disabled."""
         if self.motors_off:
+            return
+        if self.force_stopped:
+            self._stop_car()
             return
         self.car.steering = command.steering
         self.car.throttle = command.speed
