@@ -1,4 +1,5 @@
 import argparse
+import signal
 from collections import deque
 from typing import Deque
 
@@ -38,7 +39,6 @@ def main() -> None:
         vision_height=QR_FRAME_HEIGHT,
     )
     worker = VisionWorker(pipeline, QRDetector(), results)
-    # TODO: start and stop it with the worker once its control loop is written
     controller = CarController(
         results,
         frame_width=QR_FRAME_WIDTH,
@@ -46,10 +46,17 @@ def main() -> None:
         steering_off=args.steering_off,
     )
 
-    worker.start()
+    # Exit like Ctrl+C if the process is killed or the SSH connection drops.
+    # Otherwise the motors would keep running with their last command.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
+
     try:
+        worker.start()
+        controller.start()
         pipeline.run()  # blocks until Ctrl+C or an error
     finally:
+        controller.stop()
         worker.stop()
 
 

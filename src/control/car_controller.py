@@ -1,6 +1,10 @@
 import math
 import threading
+import time
+import traceback
 from typing import Deque, NamedTuple, Optional
+
+from jetracer.nvidia_racecar import NvidiaRacecar
 
 from vision.detector_interface import Detection
 from vision.vision_worker import VisionResult
@@ -32,8 +36,8 @@ class CarController:
         control_period_ms: int = 50,
         kp_steering: float = 1.0,
         kd_steering: float = 0.0,
-        kp_speed: float = 0.4,
-        throttle_gain: float = 0.2,
+        kp_speed: float = 0.2,
+        throttle_gain: float = 0.1,
         lost_timeout_ms: int = 500,
     ) -> None:
         """
@@ -72,24 +76,45 @@ class CarController:
         self.last_seen_time = float("-inf")
         # Estimated state of the object. Raw detection until there is a filter.
         self.estimate: Optional[Detection] = None
+        # Derivative of the side error, per second
+        self.side_error_rate = 0.0
+
+        self.car = NvidiaRacecar()
+        # Command.speed is directly the motor power, throttle_gain caps it
+        self.car.throttle_gain = 1.0
+        self._stop_car()
 
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
         """Start the control loop."""
-        raise NotImplementedError
+        self.thread.start()
 
     def stop(self) -> None:
         """End the control loop and stop the car."""
-        raise NotImplementedError
+        self.stop_event.set()
+        self.thread.join(timeout=2.0)
 
     def _run(self) -> None:
         """
         Control loop: update the estimate, then send a command.
         Must stop the car on exit, even after an exception.
         """
-        raise NotImplementedError
+        try:
+            while not self.stop_event.wait(self.control_period_ms / 1000):
+                result = self.results[-1]
+                if result.timestamp > self.last_result_time:
+                    self._update_estimate(result)
+
+                if self.estimate is None or self._is_target_lost():
+                    self._stop_car()
+                else:
+                    self._send_command(self._compute_command(self.estimate))
+        except Exception:
+            traceback.print_exc()
+        finally:
+            self._stop_car()
 
     # ---------------------------------------
     # State estimation
@@ -97,11 +122,24 @@ class CarController:
 
     def _update_estimate(self, result: VisionResult) -> None:
         """Process a new result, with or without a detection."""
-        raise NotImplementedError
+        self.last_result_time = result.timestamp
+        if result.detection is None:
+            return  # keep the last estimate until the target is lost
+
+        dt = result.timestamp - self.last_seen_time
+        if self.estimate is None or dt > self.lost_timeout_ms / 1000:
+            # First detection, or the previous one is too old to compare with
+            self.side_error_rate = 0.0
+        else:
+            change = self._side_error(result.detection) - self._side_error(self.estimate)
+            self.side_error_rate = change / dt
+
+        self.estimate = result.detection
+        self.last_seen_time = result.timestamp
 
     def _is_target_lost(self) -> bool:
         """True if the object has not been seen for too long."""
-        raise NotImplementedError
+        return time.monotonic() - self.last_seen_time > self.lost_timeout_ms / 1000
 
     # ---------------------------------------
     # Control
@@ -130,14 +168,33 @@ class CarController:
         center_x = (bbox.x1 + bbox.x2) / 2
         return 2 * center_x / self.frame_width - 1
 
+    def _compute_command(self, detection: Detection) -> Command:
+        """P controller for the speed, PD controller for the steering."""
+        # Never negative: the car does not reverse when it is too close
+        speed = self.kp_speed * self._front_error(detection)
+        speed = max(0.0, min(speed, self.throttle_gain))
+
+        if self.steering_off:
+            steering = 0.0
+        else:
+            steering = (
+                self.kp_steering * self._side_error(detection)
+                + self.kd_steering * self.side_error_rate
+            )
+            steering = max(-1.0, min(steering, 1.0))
+
+        return Command(speed, steering)
+
     # ---------------------------------------
     # Motors
     # ---------------------------------------
 
     def _send_command(self, command: Command) -> None:
         """Apply a command to the motors."""
-        raise NotImplementedError
+        self.car.steering = command.steering
+        self.car.throttle = command.speed
 
     def _stop_car(self) -> None:
-        """Stop the motors immediately."""
-        raise NotImplementedError
+        """Stop the motors immediately and straighten the wheels."""
+        self.car.throttle = 0.0
+        self.car.steering = 0.0
