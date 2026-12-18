@@ -25,7 +25,7 @@ sync-status:
 sync-stop:
     mutagen sync terminate {{session}}
 
-# Start the program on the Jetson and stream the video to host (Ctrl+C to stop). Extra args go to main.py, e.g. --motors-off
+# Start the program on the Jetson and stream the video to host (Ctrl+C to stop). Extra args go to main.py, e.g. --detector target --motors-off
 run host *args:
     ssh -t {{jetson}} 'cd {{folder}} && PATH=$HOME/.local/bin:$PATH uv run src/main.py --host {{host}} {{args}}'
 

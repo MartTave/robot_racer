@@ -1,32 +1,50 @@
 import argparse
 import signal
 from collections import deque
-from typing import Deque
+from typing import Deque, Tuple
 
 from camera.gstreamer_pipeline import GStreamerPipeline
 from control.car_controller import CarController
 from control.state_estimate import StateEstimate
-from vision.qr_detector import QRDetector
+from vision.detector_interface import Detector
 from vision.vision_worker import VisionResult, VisionWorker
 
-# QR codes need more detail than the 224x128 frames used by the CNN.
+# QR codes need more detail than the small frames used by the CNN.
 # Larger: detected from further away. Smaller: faster detection.
 QR_FRAME_WIDTH = 960
 QR_FRAME_HEIGHT = 540
 
 
+def create_detector(name: str) -> Tuple[Detector, int, int]:
+    """Returns the detector and the width and height of the frames it needs."""
+    # Imported here so that the QR detector can run without TensorRT and CUDA
+    if name == "target":
+        from vision.target_detector import INPUT_HEIGHT, INPUT_WIDTH, TargetDetector
+
+        return TargetDetector(), INPUT_WIDTH, INPUT_HEIGHT
+
+    from vision.qr_detector import QRDetector
+
+    return QRDetector(), QR_FRAME_WIDTH, QR_FRAME_HEIGHT
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Detect QR codes and stream the annotated camera video"
+        description="Follow a target or a QR code and stream the annotated camera video"
     )
     parser.add_argument("--host", default="192.168.1.100",
                         help="IP address that receives the video stream")
     parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--detector", choices=["target", "qr"], default="qr",
+                        help="object to follow: target (CNN) or QR code (default: qr)")
     parser.add_argument("--steering-off", action="store_true",
                         help="keep the wheels straight")
     parser.add_argument("--motors-off", action="store_true",
                         help="run everything but do not move the car")
     args = parser.parse_args()
+
+    # Before starting the camera and the motors: loading the CNN takes a while
+    detector, frame_width, frame_height = create_detector(args.detector)
 
     # Latest vision result: written by the vision worker, read by everyone else.
     # Starts with an infinitely old, empty result so that it is never empty.
@@ -44,15 +62,15 @@ def main() -> None:
         state_estimates,
         host=args.host,
         port=args.port,
-        vision_width=QR_FRAME_WIDTH,
-        vision_height=QR_FRAME_HEIGHT,
+        vision_width=frame_width,
+        vision_height=frame_height,
     )
-    worker = VisionWorker(pipeline, QRDetector(), model_detections)
+    worker = VisionWorker(pipeline, detector, model_detections)
     controller = CarController(
         model_detections,
         state_estimates,
-        frame_width=QR_FRAME_WIDTH,
-        frame_height=QR_FRAME_HEIGHT,
+        frame_width=frame_width,
+        frame_height=frame_height,
         steering_off=args.steering_off,
         motors_off=args.motors_off,
         control_period_ms=20,
