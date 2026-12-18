@@ -34,13 +34,14 @@ class TargetTracker:
         state_estimates: Deque[StateEstimate],
         frame_width: int,
         frame_height: int,
-        stop_area: float = 0.15,
+        stop_area: float = 0.3,
         steering_off: bool = False,
         motors_off: bool = False,
         control_period_ms: int = 50,
         kp_steering: float = 1.1,
-        kd_steering: float = 0.0,
-        kp_speed: float = 0.15,
+        kd_steering: float = 0.1,
+        kp_speed: float = 0.2,
+        kd_speed: float = 0.0,
         throttle_gain: float = 0.15,
         lost_timeout_ms: int = 300,
     ) -> None:
@@ -61,8 +62,10 @@ class TargetTracker:
             control_period_ms: time between two iterations of the control loop.
             kp_steering: proportional gain of the steering PD controller.
             kd_steering: derivative gain of the steering PD controller.
-            kp_speed: gain of the speed P controller. Higher: brakes later and
-                harder.
+            kp_speed: proportional gain of the speed PD controller. Higher:
+                brakes later and harder.
+            kd_speed: derivative gain of the speed PD controller. Higher: slows
+                down more when approaching fast.
             throttle_gain: maximum speed, from 0 to 1 (full speed of the car).
             lost_timeout_ms: stop if the object has not been seen for this long.
         """
@@ -77,6 +80,7 @@ class TargetTracker:
         self.kp_steering = kp_steering
         self.kd_steering = kd_steering
         self.kp_speed = kp_speed
+        self.kd_speed = kd_speed
         self.throttle_gain = throttle_gain
         self.lost_timeout_ms = lost_timeout_ms
 
@@ -198,6 +202,20 @@ class TargetTracker:
         # 1 - stop_distance / distance.
         return 1 - math.sqrt(area / self.stop_area)
 
+    def _front_error_rate(self, detection: Detection) -> float:
+        """
+        Derivative of the front error, per second. Negative when approaching,
+        and stronger when the object is close.
+        """
+        bbox = detection.bbox
+        bbox_area = (bbox.x2 - bbox.x1) * (bbox.y2 - bbox.y1)
+        # Distances in the unit of the filter, see BoxKalmanFilter
+        distance = math.sqrt(self.frame_width * self.frame_height / bbox_area)
+        stop_distance = 1 / math.sqrt(self.stop_area)
+
+        # Derivative of 1 - stop_distance / distance
+        return stop_distance * self.filter.velocity_distance / distance ** 2
+
     def _side_error(self, detection: Detection) -> float:
         """
         How far the center of the bounding box is from the center of the
@@ -212,9 +230,12 @@ class TargetTracker:
         return 2 * self.filter.velocity_x / self.frame_width
 
     def _compute_command(self, detection: Detection) -> Command:
-        """P controller for the speed, PD controller for the steering."""
+        """PD controllers for the speed and the steering."""
         # Never negative: the car does not reverse when it is too close
-        speed = self.kp_speed * self._front_error(detection)
+        speed = (
+            self.kp_speed * self._front_error(detection)
+            + self.kd_speed * self._front_error_rate(detection)
+        )
         speed = max(0.0, min(speed, self.throttle_gain))
 
         if self.steering_off:

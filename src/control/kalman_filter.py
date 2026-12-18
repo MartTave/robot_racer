@@ -128,6 +128,11 @@ class BoxKalmanFilter:
         """Horizontal velocity of the center, in pixels per second."""
         return float(self.center_x.x[1])
 
+    @property
+    def velocity_distance(self) -> float:
+        """Velocity of the distance, per second. Negative when approaching."""
+        return float(self.distance.x[1])
+
     def update(self, detection: Detection, timestamp: float) -> bool:
         """
         Use a new detection, made on the frame received at timestamp.
