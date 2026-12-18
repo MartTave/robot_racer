@@ -11,10 +11,13 @@ from control.state_estimate import StateEstimate
 from vision.detector_interface import Detection
 from vision.vision_worker import VisionResult
 
+# Below this throttle, the car is considered too slow to need the brake
+MIN_DRIVING_SPEED = 0.1
+
 
 class Command(NamedTuple):
     """What the car should do"""
-    speed: float  # from 0 (stopped) to 1 (full speed forward)
+    speed: float  # from 0 (stopped) to 1 (full speed forward), negative: brake
     steering: float  # from -1 (full left) to 1 (full right)
 
 
@@ -34,15 +37,17 @@ class TargetTracker:
         state_estimates: Deque[StateEstimate],
         frame_width: int,
         frame_height: int,
-        stop_area: float = 0.3,
+        stop_area: float = 0.1,
         steering_off: bool = False,
         motors_off: bool = False,
         control_period_ms: int = 50,
-        kp_steering: float = 1.1,
-        kd_steering: float = 0.1,
+        kp_steering: float = 1.5,
+        kd_steering: float = 0.05,
         kp_speed: float = 0.2,
-        kd_speed: float = 0.0,
-        throttle_gain: float = 0.15,
+        kd_speed: float = 0.05,
+        throttle_gain: float = 0.12,
+        brake_throttle: float = 0.8,
+        brake_time_ms: int = 1000,
         lost_timeout_ms: int = 300,
     ) -> None:
         """
@@ -67,6 +72,9 @@ class TargetTracker:
             kd_speed: derivative gain of the speed PD controller. Higher: slows
                 down more when approaching fast.
             throttle_gain: maximum speed, from 0 to 1 (full speed of the car).
+            brake_throttle: strength of the brake, from 0 (no brake) to 1.
+            brake_time_ms: how long the brake is applied. Too long: the car
+                reverses.
             lost_timeout_ms: stop if the object has not been seen for this long.
         """
         self.model_detections = model_detections
@@ -82,6 +90,8 @@ class TargetTracker:
         self.kp_speed = kp_speed
         self.kd_speed = kd_speed
         self.throttle_gain = throttle_gain
+        self.brake_throttle = brake_throttle
+        self.brake_time_ms = brake_time_ms
         self.lost_timeout_ms = lost_timeout_ms
 
         # Timestamp of the last processed result, to process each only once
@@ -91,12 +101,15 @@ class TargetTracker:
         # Estimates the current position of the object
         self.filter = BoxKalmanFilter(frame_width, frame_height)
 
+        # True once the car has driven since the last brake, see _apply_brake()
+        self.brake_ready = False
+        # Time when the current brake started, None if not braking
+        self.brake_start: Optional[float] = None
+
         # True while the user holds the car stopped, see toggle_motors()
         self.force_stopped = False
 
         self.car = NvidiaRacecar()
-        # Command.speed is directly the motor power, throttle_gain caps it
-        self.car.throttle_gain = 1.0
         self._stop_car()
 
         self.stop_event = threading.Event()
@@ -231,12 +244,11 @@ class TargetTracker:
 
     def _compute_command(self, detection: Detection) -> Command:
         """PD controllers for the speed and the steering."""
-        # Never negative: the car does not reverse when it is too close
         speed = (
             self.kp_speed * self._front_error(detection)
             + self.kd_speed * self._front_error_rate(detection)
         )
-        speed = max(0.0, min(speed, self.throttle_gain))
+        speed = self._apply_brake(speed)
 
         if self.steering_off:
             steering = 0.0
@@ -249,6 +261,28 @@ class TargetTracker:
 
         return Command(speed, steering)
 
+    def _apply_brake(self, speed: float) -> float:
+        """
+        Limit the speed, or brake if it is negative: the car arrives too fast.
+
+        The brake is a reverse pulse of fixed strength and duration, applied
+        only once until the car drives again. Otherwise the car would reverse.
+        """
+        now = time.monotonic()
+        if speed < 0 and self.brake_ready:
+            self.brake_start = now
+            self.brake_ready = False
+
+        if self.brake_start is not None:
+            if now - self.brake_start < self.brake_time_ms / 1000:
+                return -self.brake_throttle
+            self.brake_start = None
+
+        speed = max(0.0, min(speed, self.throttle_gain))
+        if speed >= MIN_DRIVING_SPEED:
+            self.brake_ready = True
+        return speed
+
     # ---------------------------------------
     # Motors
     # ---------------------------------------
@@ -258,12 +292,22 @@ class TargetTracker:
         if self.motors_off:
             return
         if self.force_stopped:
+            # The car is not driving: it must not brake when it is released
+            self.brake_ready = False
+            self.brake_start = None
             self._stop_car()
             return
         self.car.steering = command.steering
-        self.car.throttle = command.speed
+        self._set_throttle(command.speed)
 
     def _stop_car(self) -> None:
         """Stop the motors immediately and straighten the wheels."""
-        self.car.throttle = 0.0
+        self._set_throttle(0.0)
         self.car.steering = 0.0
+
+    def _set_throttle(self, throttle: float) -> None:
+        """
+        Set the motor power, from -1 to 1. Not with car.throttle, whose soft
+        start would weaken and delay the brake.
+        """
+        self.car.throttle_motor.throttle = throttle
