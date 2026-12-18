@@ -19,6 +19,12 @@ ENGINE_PATH = MODEL_DIR / "model_224x128_v2.engine"
 INPUT_WIDTH = 224
 INPUT_HEIGHT = 128
 
+# Camera frames are 4x larger than the network input, then averaged down in
+# _preprocess. The camera pipeline does not average when it resizes: asking it
+# directly for the input size makes the box size jitter and misses targets.
+FRAME_WIDTH = 4 * INPUT_WIDTH
+FRAME_HEIGHT = 4 * INPUT_HEIGHT
+
 # Normalization used for the training: (x / 255 - mean) / std, on RGB images.
 # Written as x * SCALE + BIAS.
 MEAN = np.array([0.485, 0.456, 0.406], np.float32).reshape(3, 1, 1)

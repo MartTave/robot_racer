@@ -9,7 +9,7 @@ from control.state_estimate import StateEstimate
 from vision.detector_interface import Detector
 from vision.vision_worker import VisionResult, VisionWorker
 
-# QR codes need more detail than the small frames used by the CNN.
+# QR codes need more detail than the small images used by the CNN.
 # Larger: detected from further away. Smaller: faster detection.
 QR_FRAME_WIDTH = 960
 QR_FRAME_HEIGHT = 540
@@ -19,9 +19,9 @@ def create_detector(name: str) -> Tuple[Detector, int, int]:
     """Returns the detector and the width and height of the frames it needs."""
     # Imported here so that the QR detector can run without TensorRT and CUDA
     if name == "target":
-        from vision.target_detector import INPUT_HEIGHT, INPUT_WIDTH, TargetDetector
+        from vision.target_detector import FRAME_HEIGHT, FRAME_WIDTH, TargetDetector
 
-        return TargetDetector(), INPUT_WIDTH, INPUT_HEIGHT
+        return TargetDetector(), FRAME_WIDTH, FRAME_HEIGHT
 
     from vision.qr_detector import QRDetector
 

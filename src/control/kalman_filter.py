@@ -72,8 +72,9 @@ class BoxKalmanFilter:
     The state stays at the time of the last processed frame. predict()
     extrapolates from there, which compensates for the delay of the vision.
 
-    Lengths in the settings are fractions of the frame: of its width for the
-    center, of sqrt(width * height) for the size of the box.
+    Lengths in the settings are fractions of the frame width for the center.
+    The noise of the box size is a fraction of the box size itself: the larger
+    the box, the more its size jitters.
     """
 
     def __init__(
@@ -81,7 +82,7 @@ class BoxKalmanFilter:
         frame_width: int,
         frame_height: int,
         center_noise: float = 0.005,
-        size_noise: float = 0.012,
+        size_noise: float = 0.5,
         center_initial_velocity: float = 1.0,
         distance_initial_velocity: float = 5.0,
         center_acceleration: float = 2.0,
@@ -94,7 +95,8 @@ class BoxKalmanFilter:
             frame_width: width of the vision frame, in pixels.
             frame_height: height of the vision frame, in pixels.
             center_noise: noise of the detected center. Higher: smoother.
-            size_noise: noise of the detected box size. Higher: smoother.
+            size_noise: noise of the detected box size, as a fraction of this
+                size. Higher: smoother.
             center_initial_velocity: velocity of a new object, per second.
             distance_initial_velocity: same for the distance.
             center_acceleration: how much the velocity of the center changes,
@@ -142,9 +144,8 @@ class BoxKalmanFilter:
         center_x = (x1 + x2) / 2
         center_y = (y1 + y2) / 2
         distance = self.frame_size / math.sqrt((x2 - x1) * (y2 - y1))
-        # The same error in pixels matters more on a small box:
-        # derivative of 1 / size
-        distance_noise = self.size_noise * distance ** 2
+        # A relative error on the size is the same relative error on the distance
+        distance_noise = self.size_noise * distance
 
         if self.detection is not None:
             measurements = [
