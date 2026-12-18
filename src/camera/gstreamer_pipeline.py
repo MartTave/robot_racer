@@ -48,7 +48,7 @@ class GStreamerPipeline:
 
     def __init__(
         self,
-        results: Deque[VisionResult],
+        model_detections: Deque[VisionResult],
         host: str = "192.168.1.100",
         port: int = 5000,
         sensor_id: int = 0,
@@ -82,7 +82,7 @@ class GStreamerPipeline:
         self.frame_queue: "queue.Queue[Frame]" = queue.Queue(maxsize=1)
 
         # Latest vision result, written by the vision worker. Only read here.
-        self.results = results
+        self.results = model_detections
 
         self.frame_id = 0
         self.running = False

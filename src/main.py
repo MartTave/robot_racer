@@ -9,7 +9,7 @@ from vision.qr_detector import QRDetector
 from vision.vision_worker import VisionResult, VisionWorker
 
 # QR codes need more detail than the 224x128 frames used by the CNN.
-# Larger: readable from further away. Smaller: faster detection.
+# Larger: detected from further away. Smaller: faster detection.
 QR_FRAME_WIDTH = 960
 QR_FRAME_HEIGHT = 540
 

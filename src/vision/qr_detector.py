@@ -16,7 +16,7 @@ class QRDetector(Detector):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
         try:
-            text, points, _ = self.detector.detectAndDecode(gray)
+            _, points = self.detector.detect(gray)
         except cv2.error:
             # Some OpenCV versions raise on degenerate QR candidates.
             return None
@@ -31,7 +31,5 @@ class QRDetector(Detector):
 
         return Detection(
             bbox=BoundingBox(float(x1), float(y1), float(x2), float(y2)),
-            label=text or "QR (unreadable)",
-            text=text,
-            corners=[(float(x), float(y)) for x, y in corners],
+            label="QR",
         )

@@ -1,4 +1,4 @@
-from typing import List, NamedTuple, Optional, Tuple
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -19,10 +19,6 @@ class Detection(NamedTuple):
     bbox: BoundingBox
     label: str  # text drawn on the video overlay
     confidence: Optional[float] = None  # from 0 to 1
-
-    # Only set by the QR detector
-    text: Optional[str] = None  # decoded content, "" if not readable
-    corners: Optional[List[Tuple[float, float]]] = None
 
 
 class Detector:
