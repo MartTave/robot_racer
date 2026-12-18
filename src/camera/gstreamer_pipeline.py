@@ -82,7 +82,7 @@ class GStreamerPipeline:
         self.frame_queue: "queue.Queue[Frame]" = queue.Queue(maxsize=1)
 
         # Latest vision result, written by the vision worker. Only read here.
-        self.results = model_detections
+        self.model_detections = model_detections
 
         self.frame_id = 0
         self.running = False
@@ -231,14 +231,14 @@ class GStreamerPipeline:
 
     def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
-        result = self.results[-1]
-        detection = result.detection
+        model_detection = self.model_detections[-1]
+        detection = model_detection.detection
 
         if detection is None:
             return
 
         # Don't display an old detection.
-        if time.monotonic() - result.timestamp > 0.5:
+        if time.monotonic() - model_detection.timestamp > 0.5:
             return
 
         scale_x = self.stream_width / self.vision_width

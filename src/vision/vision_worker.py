@@ -21,8 +21,8 @@ class VisionWorker:
     """
     Runs a detector on the newest camera frame in a background thread.
 
-    Each result is appended to results, a deque(maxlen=1) that therefore only
-    holds the latest one. Consumers read results[-1] and must never remove it.
+    Each result is appended to model_detections, a deque(maxlen=1) that therefore only
+    holds the latest one. Consumers read model_detections[-1] and must never remove it.
     They should also check the timestamp, which stops advancing if the vision
     stalls.
     """
@@ -31,11 +31,11 @@ class VisionWorker:
         self,
         pipeline: "GStreamerPipeline",
         detector: Detector,
-        results: Deque[VisionResult],
+        model_detections: Deque[VisionResult],
     ) -> None:
         self.pipeline = pipeline
         self.detector = detector
-        self.results = results
+        self.model_detections = model_detections
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -55,7 +55,7 @@ class VisionWorker:
                     continue
 
                 detection = self.detector.detect(frame.image)
-                self.results.append(VisionResult(frame.timestamp, detection))
+                self.model_detections.append(VisionResult(frame.timestamp, detection))
         except Exception:
             # Don't keep running without vision: make pipeline.run() return.
             traceback.print_exc()

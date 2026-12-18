@@ -29,20 +29,20 @@ def main() -> None:
 
     # Latest vision result: written by the vision worker, read by everyone else.
     # Starts with an infinitely old, empty result so that it is never empty.
-    results: Deque[VisionResult] = deque(
+    model_detections: Deque[VisionResult] = deque(
         [VisionResult(timestamp=float("-inf"), detection=None)], maxlen=1
     )
 
     pipeline = GStreamerPipeline(
-        results,
+        model_detections,
         host=args.host,
         port=args.port,
         vision_width=QR_FRAME_WIDTH,
         vision_height=QR_FRAME_HEIGHT,
     )
-    worker = VisionWorker(pipeline, QRDetector(), results)
+    worker = VisionWorker(pipeline, QRDetector(), model_detections)
     controller = CarController(
-        results,
+        model_detections,
         frame_width=QR_FRAME_WIDTH,
         frame_height=QR_FRAME_HEIGHT,
         steering_off=args.steering_off,

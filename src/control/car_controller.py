@@ -20,7 +20,7 @@ class CarController:
     """
     Follows the detected object, in a background thread at a fixed rate.
 
-    results[-1] -> state estimation -> errors -> command -> motors
+    model_detections[-1] -> state estimation -> errors -> command -> motors
 
     The car stops if the object has not been seen for too long, whether it is
     lost or the vision has stalled.
@@ -28,7 +28,7 @@ class CarController:
 
     def __init__(
         self,
-        results: Deque[VisionResult],
+        model_detections: Deque[VisionResult],
         frame_width: int,
         frame_height: int,
         stop_area: float = 0.2,
@@ -43,7 +43,7 @@ class CarController:
     ) -> None:
         """
         Args:
-            results: latest vision result, written by the vision worker. Only
+            model_detections: latest vision result, written by the vision worker. Only
                 read here.
             frame_width: width of the vision frame, in pixels.
             frame_height: height of the vision frame, in pixels.
@@ -61,7 +61,7 @@ class CarController:
             throttle_gain: maximum speed, from 0 to 1 (full speed of the car).
             lost_timeout_ms: stop if the object has not been seen for this long.
         """
-        self.results = results
+        self.model_detections = model_detections
         self.frame_width = frame_width
         self.frame_height = frame_height
         self.stop_area = stop_area
@@ -107,9 +107,9 @@ class CarController:
         """
         try:
             while not self.stop_event.wait(self.control_period_ms / 1000):
-                result = self.results[-1]
-                if result.timestamp > self.last_result_time:
-                    self._update_estimate(result)
+                model_detection = self.model_detections[-1]
+                if model_detection.timestamp > self.last_result_time:
+                    self._update_estimate(model_detection)
 
                 if self.estimate is None or self._is_target_lost():
                     self._stop_car()
@@ -124,22 +124,25 @@ class CarController:
     # State estimation
     # ---------------------------------------
 
-    def _update_estimate(self, result: VisionResult) -> None:
-        """Process a new result, with or without a detection."""
-        self.last_result_time = result.timestamp
-        if result.detection is None:
+    def _update_estimate(self, model_detection: VisionResult) -> None:
+        """Process a new model detection, with or without a detection."""
+        self.last_result_time = model_detection.timestamp
+        if model_detection.detection is None:
             return  # keep the last estimate until the target is lost
 
-        dt = result.timestamp - self.last_seen_time
+        dt = model_detection.timestamp - self.last_seen_time
         if self.estimate is None or dt > self.lost_timeout_ms / 1000:
             # First detection, or the previous one is too old to compare with
             self.side_error_rate = 0.0
         else:
-            change = self._side_error(result.detection) - self._side_error(self.estimate)
+            change = (
+                self._side_error(model_detection.detection)
+                - self._side_error(self.estimate)
+            )
             self.side_error_rate = change / dt
 
-        self.estimate = result.detection
-        self.last_seen_time = result.timestamp
+        self.estimate = model_detection.detection
+        self.last_seen_time = model_detection.timestamp
 
     def _is_target_lost(self) -> bool:
         """True if the object has not been seen for too long."""
