@@ -1,5 +1,5 @@
-//! Telemetry plots: one panel per value, raw detection and filter estimate,
-//! sharing the time axis.
+//! Telemetry plots: one panel per value, sharing the time axis. Raw
+//! detection and filter estimate for the box, then the commands.
 
 use std::hash::Hash;
 use std::ops::RangeInclusive;
@@ -10,14 +10,44 @@ use egui_plot::{Line, LineStyle, Plot, PlotPoint, Points, VLine};
 use crate::session::TelemetryPoint;
 use crate::telemetry::Field;
 
-// Validated categorical slots 1 and 2 of the default palette, dark mode.
+// Validated categorical slots 1 to 3 of the default palette, dark mode.
 // Detection and filter also differ by mark: dots vs line.
 pub const DETECTION_COLOR: Color32 = Color32::from_rgb(0x33, 0x8c, 0xed);
 pub const FILTER_COLOR: Color32 = Color32::from_rgb(0xe7, 0x66, 0x24);
+pub const COMMAND_COLOR: Color32 = Color32::from_rgb(0x00, 0xa8, 0x88);
 /// Setpoint and frame center: secondary text ink
 pub const REFERENCE_COLOR: Color32 = Color32::from_rgb(0x9c, 0x9c, 0x9c);
 /// The frame shown: primary text ink
 pub const CURSOR_COLOR: Color32 = Color32::from_rgb(0xef, 0xef, 0xef);
+
+/// What a panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Panel {
+    Box(Field),
+    Throttle,
+    Steering,
+}
+
+/// In display order: row by row, two per row. Width and height are not
+/// plotted: the area already shows them.
+const PANELS: [Panel; 6] = [
+    Panel::Box(Field::Area),
+    Panel::Box(Field::Age),
+    Panel::Box(Field::CenterX),
+    Panel::Box(Field::CenterY),
+    Panel::Throttle,
+    Panel::Steering,
+];
+
+impl Panel {
+    fn title(self) -> &'static str {
+        match self {
+            Panel::Box(field) => field.title(),
+            Panel::Throttle => "Throttle command (-1 brake, 1 full speed)",
+            Panel::Steering => "Steering command (-1 full left, 1 full right)",
+        }
+    }
+}
 
 #[derive(Default)]
 struct PanelData {
@@ -25,36 +55,59 @@ struct PanelData {
     /// Split where the target is lost, to leave a gap
     filter: Vec<Vec<PlotPoint>>,
     reference: Vec<PlotPoint>,
+    /// Split where the motors start or stop following: (applied, points)
+    command: Vec<(bool, Vec<PlotPoint>)>,
 }
 
 /// Telemetry ready to plot, x in seconds.
 pub struct PlotData {
-    panels: Vec<(Field, PanelData)>,
+    panels: Vec<(Panel, PanelData)>,
 }
 
 impl PlotData {
     /// x = pts - t0.
     pub fn build<'a>(points: impl IntoIterator<Item = &'a TelemetryPoint>, t0: f64) -> Self {
-        let mut panels: Vec<_> = Field::PLOTTED.iter().map(|&f| (f, PanelData::default())).collect();
+        let mut panels: Vec<_> = PANELS.iter().map(|&p| (p, PanelData::default())).collect();
         let mut filter_visible = false;
+        let mut command_visible = false;
         for point in points {
             let x = point.pts - t0;
             let telemetry = &point.telemetry;
-            for (field, panel) in panels.iter_mut() {
-                if let Some(det) = &telemetry.det {
-                    panel.detection.push(PlotPoint::new(x, field.get(det)));
-                }
-                if let Some(filt) = &telemetry.filt {
-                    if !filter_visible {
-                        panel.filter.push(Vec::new());
+            for (kind, panel) in panels.iter_mut() {
+                match *kind {
+                    Panel::Box(field) => {
+                        if let Some(det) = &telemetry.det {
+                            panel.detection.push(PlotPoint::new(x, field.get(det)));
+                        }
+                        if let Some(filt) = &telemetry.filt {
+                            if !filter_visible {
+                                panel.filter.push(Vec::new());
+                            }
+                            panel.filter.last_mut().unwrap().push(PlotPoint::new(x, field.get(filt)));
+                        }
+                        if let Some(reference) = field.reference(telemetry) {
+                            panel.reference.push(PlotPoint::new(x, reference));
+                        }
                     }
-                    panel.filter.last_mut().unwrap().push(PlotPoint::new(x, field.get(filt)));
-                }
-                if let Some(reference) = field.reference(telemetry) {
-                    panel.reference.push(PlotPoint::new(x, reference));
+                    Panel::Throttle | Panel::Steering => {
+                        let Some(cmd) = &telemetry.cmd else { continue };
+                        let value = if *kind == Panel::Throttle { cmd.throttle } else { cmd.steering };
+                        let point = PlotPoint::new(x, value);
+                        let last = panel.command.last_mut().filter(|_| command_visible);
+                        match last {
+                            Some((applied, segment)) if *applied == cmd.applied => segment.push(point),
+                            // Starts where the previous segment ends: no gap in the line
+                            Some((_, segment)) => {
+                                let start = segment[segment.len() - 1];
+                                panel.command.push((cmd.applied, vec![start, point]));
+                            }
+                            None => panel.command.push((cmd.applied, vec![point])),
+                        }
+                    }
                 }
             }
             filter_visible = telemetry.filt.is_some();
+            command_visible = telemetry.cmd.is_some();
         }
         Self { panels }
     }
@@ -102,6 +155,8 @@ pub fn legend(ui: &mut egui::Ui, with_cursor: bool) {
         item(ui, Mark::Dot(DETECTION_COLOR), "detection");
         item(ui, Mark::Line(FILTER_COLOR), "filter estimate");
         item(ui, Mark::Dashed(REFERENCE_COLOR), "setpoint / frame center");
+        item(ui, Mark::Line(COMMAND_COLOR), "command");
+        item(ui, Mark::Dashed(COMMAND_COLOR), "command, not sent to the motors");
         if with_cursor {
             item(ui, Mark::Cursor(CURSOR_COLOR), "frame shown: click a plot to jump");
         }
@@ -126,13 +181,13 @@ pub fn show(
     let mut clicked = None;
 
     ui.columns(2, |columns| {
-        for (i, (field, panel)) in data.panels.iter().enumerate() {
+        for (i, (kind, panel)) in data.panels.iter().enumerate() {
             let ui = &mut columns[i % 2];
-            ui.label(RichText::new(field.title()).small());
+            ui.label(RichText::new(kind.title()).small());
             let last_row = i / 2 == rows - 1;
             let fixed = x_range.is_some();
 
-            let mut plot = Plot::new(Id::new((group, *field)))
+            let mut plot = Plot::new(Id::new((group, *kind)))
                 .height(plot_height)
                 .link_axis(group, [true, false])
                 .link_cursor(group, [true, false])
@@ -145,6 +200,12 @@ pub fn show(
             if last_row {
                 plot = plot.x_axis_label(x_label);
             }
+            plot = match kind {
+                // Always the full range: full lock must look like full lock
+                Panel::Steering => plot.include_y(-1.0).include_y(1.0),
+                Panel::Throttle => plot.include_y(0.0),
+                Panel::Box(_) => plot,
+            };
 
             let response = plot.show(ui, |plot_ui| {
                 if let Some(range) = x_range.clone() {
@@ -160,6 +221,16 @@ pub fn show(
                 }
                 for segment in &panel.filter {
                     plot_ui.line(Line::new("filter estimate", segment.as_slice()).color(FILTER_COLOR).width(2.0));
+                }
+                for (applied, segment) in &panel.command {
+                    let (name, style) = if *applied {
+                        ("command", LineStyle::Solid)
+                    } else {
+                        ("command, not sent to the motors", LineStyle::dashed_loose())
+                    };
+                    plot_ui.line(
+                        Line::new(name, segment.as_slice()).color(COMMAND_COLOR).width(2.0).style(style),
+                    );
                 }
                 plot_ui.points(
                     Points::new("detection", panel.detection.as_slice())

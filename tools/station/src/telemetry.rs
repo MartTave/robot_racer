@@ -18,17 +18,31 @@ pub struct Telemetry {
     pub det: Option<BoxStats>,
     /// Filter estimate used by the controller, None if the target is lost.
     pub filt: Option<BoxStats>,
+    /// Last command of the controller. None before the first one, and in
+    /// recordings made before commands were sent.
+    pub cmd: Option<Command>,
 }
 
-/// A bounding box. Sizes in pixels of the vision frame.
+/// What the controller asks of the car.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Command {
+    /// From -1 (brake) to 1 (full speed forward)
+    pub throttle: f64,
+    /// From -1 (full left) to 1 (full right)
+    pub steering: f64,
+    /// False if it did not reach the motors: --motors-off, or stopped from
+    /// the gamepad
+    pub applied: bool,
+}
+
+/// A bounding box. Positions in pixels of the vision frame. Its width and
+/// height are also sent, but not shown: the area already gives them.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct BoxStats {
     /// Seconds since this value was produced.
     pub age: f64,
     pub cx: f64,
     pub cy: f64,
-    pub w: f64,
-    pub h: f64,
     /// Fraction of the frame, like stop_area.
     pub area: f64,
 }
@@ -40,24 +54,11 @@ pub enum Field {
     Age,
     CenterX,
     CenterY,
-    Width,
-    Height,
 }
 
 impl Field {
-    /// The plots, in display order: row by row, two per row. Width and
-    /// height are not plotted: the area already shows them.
-    pub const PLOTTED: [Field; 4] = [Field::Area, Field::Age, Field::CenterX, Field::CenterY];
-
-    /// The value table, in display order.
-    pub const ALL: [Field; 6] = [
-        Field::Area,
-        Field::Age,
-        Field::CenterX,
-        Field::CenterY,
-        Field::Width,
-        Field::Height,
-    ];
+    /// In display order.
+    pub const ALL: [Field; 4] = [Field::Area, Field::Age, Field::CenterX, Field::CenterY];
 
     pub fn get(self, stats: &BoxStats) -> f64 {
         match self {
@@ -65,8 +66,6 @@ impl Field {
             Field::Age => stats.age,
             Field::CenterX => stats.cx,
             Field::CenterY => stats.cy,
-            Field::Width => stats.w,
-            Field::Height => stats.h,
         }
     }
 
@@ -76,8 +75,6 @@ impl Field {
             Field::Age => "Age (s)",
             Field::CenterX => "Center x (px)",
             Field::CenterY => "Center y (px)",
-            Field::Width => "Width (px)",
-            Field::Height => "Height (px)",
         }
     }
 
@@ -87,8 +84,6 @@ impl Field {
             Field::Age => "age",
             Field::CenterX => "center x",
             Field::CenterY => "center y",
-            Field::Width => "width",
-            Field::Height => "height",
         }
     }
 
@@ -166,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_short_and_long_lengths_after_a_header() {
+    fn parses_short_and_long_lengths_and_commands() {
         let short = r#"{"v":1,"seq":1,"t":2.0,"frame":[224,128],"stop_area":0.1,"det":null,"filt":null}"#;
         let long = format!(
             r#"{{"v":1,"seq":2,"t":2.0,"frame":[224,128],"stop_area":0.1,"pad":"{}","det":{{"age":0.01,"cx":30,"cy":50.5,"w":40,"h":60,"area":0.08}},"filt":null}}"#,
@@ -176,8 +171,14 @@ mod tests {
         payload.extend(klv(short));
         payload.extend(klv(&long));
 
+        let with_command = r#"{"v":2,"seq":3,"t":2.0,"frame":[224,128],"stop_area":0.1,"det":null,"filt":null,"cmd":{"throttle":-0.8,"steering":0.25,"applied":false}}"#;
+        payload.extend(klv(with_command));
+
         let messages = parse_klv(&payload);
-        assert_eq!(messages.len(), 2);
+        assert_eq!(messages.len(), 3);
+        assert!(messages[0].cmd.is_none(), "version 1 messages have no command");
+        let cmd = messages[2].cmd.unwrap();
+        assert_eq!((cmd.throttle, cmd.steering, cmd.applied), (-0.8, 0.25, false));
         assert_eq!(messages[0].seq, 1);
         assert!(messages[0].det.is_none());
         assert_eq!(messages[1].det.unwrap().cy, 50.5);

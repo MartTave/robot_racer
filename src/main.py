@@ -52,6 +52,10 @@ def main() -> None:
     parser.add_argument("--stop-area", type=float, default=0.1,
                         help="stop when the object covers this fraction of the frame\n"
                              "(default: 0.1). Also sent in the telemetry.")
+    parser.add_argument("--steering-offset", type=float, default=-0.2,
+                        help="trim of the steering, added to every command so that\n"
+                             "0 drives straight, from -1 to 1 (default: 0). Find it\n"
+                             "with --mode run_and_stop.")
     args = parser.parse_args()
 
     # Before starting the camera and the motors: loading the CNN takes a while
@@ -86,6 +90,7 @@ def main() -> None:
         frame_height=frame_height,
         stop_area=args.stop_area,
         steering_off=args.mode == "steering_off",
+        steering_offset=args.steering_offset,
         motors_off=args.motors_off,
         control_period_ms=20,
     )

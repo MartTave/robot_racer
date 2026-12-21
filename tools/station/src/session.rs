@@ -1,8 +1,7 @@
 //! A recorded session: the raw MPEG-TS stream as received, plus its frames
 //! and telemetry, demuxed for review.
 //!
-//! Saved as the raw .ts stream: it also plays in VLC, and
-//! tools/telemetry_receiver.py --file reads it.
+//! Saved as the raw .ts stream: it also plays in VLC.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

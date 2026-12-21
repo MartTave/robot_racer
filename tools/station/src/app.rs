@@ -598,7 +598,9 @@ fn readout(ui: &mut egui::Ui, telemetry: Option<&Telemetry>) {
         for field in Field::ALL {
             ui.label(RichText::new(field.short_name()).small().weak());
         }
-        ui.label(RichText::new("setpoint").small().weak());
+        for header in ["setpoint", "throttle", "steering", "motors"] {
+            ui.label(RichText::new(header).small().weak());
+        }
         ui.end_row();
 
         let rows = [
@@ -616,11 +618,27 @@ fn readout(ui: &mut egui::Ui, telemetry: Option<&Telemetry>) {
                     None => ui.label(RichText::new("—").weak()),
                 };
             }
+            // Values that are not per box: on the first row
             if i == 0 {
                 match telemetry {
                     Some(t) => ui.monospace(Field::Area.format(t.stop_area)),
                     None => ui.label(RichText::new("—").weak()),
                 };
+                match telemetry.and_then(|t| t.cmd) {
+                    Some(cmd) => {
+                        ui.monospace(format!("{:+.3}", cmd.throttle));
+                        ui.monospace(format!("{:+.3}", cmd.steering));
+                        let motors = if cmd.applied { "on" } else { "off" };
+                        ui.monospace(motors).on_hover_text(
+                            "off: the command was not sent to the motors (--motors-off, or stopped from the gamepad)",
+                        );
+                    }
+                    None => {
+                        for _ in 0..3 {
+                            ui.label(RichText::new("—").weak());
+                        }
+                    }
+                }
             }
             ui.end_row();
         }

@@ -18,14 +18,11 @@ It replaces `just view`. Both listen on port 5000, so run only one of them, or p
 - **Save… (Ctrl+S) / Open… (Ctrl+O):** sessions are `.ts` files.
 - **Unsaved recording:** if you record again, open another session or quit before saving, the station asks whether to save or discard the recording, or cancel.
 
-Plots: blue dots are the raw detection, the orange line is the filter estimate, the dashed gray line is the setpoint (area) or the frame center (center x / y). A gap means nothing was detected or the target was lost.
+Plots: blue dots are the raw detection, the orange line is the filter estimate, the dashed gray line is the setpoint (area) or the frame center (center x / y). A gap means nothing was detected or the target was lost. The green lines are the throttle and steering commands, dashed while they do not reach the motors (`--motors-off`, or stopped from the gamepad). Width and height are not shown: the area already gives them.
 
 ## Session files
 
-A session is the raw MPEG-TS stream exactly as the robot sent it: H.264 video plus one telemetry KLV packet per frame, carrying the frame's PTS (see `src/telemetry/telemetry.py`). Other tools can read it:
-
-- VLC or `ffplay` play the video.
-- `python tools/telemetry_receiver.py --file session.ts --csv session.csv` exports the telemetry.
+A session is the raw MPEG-TS stream exactly as the robot sent it: H.264 video plus one telemetry KLV packet per frame, carrying the frame's PTS (see `src/telemetry/telemetry.py`). VLC or `ffplay` play the video.
 
 ## Development
 

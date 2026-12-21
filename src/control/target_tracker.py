@@ -2,23 +2,17 @@ import math
 import threading
 import time
 import traceback
-from typing import Deque, NamedTuple, Optional
+from typing import Deque, Optional
 
 from jetracer.nvidia_racecar import NvidiaRacecar
 
 from control.kalman_filter import BoxKalmanFilter
-from control.state_estimate import StateEstimate
+from control.state_estimate import Command, StateEstimate
 from vision.detector_interface import Detection
 from vision.vision_worker import VisionResult
 
 # Below this throttle, the car is considered too slow to need the brake
 MIN_DRIVING_SPEED = 0.1
-
-
-class Command(NamedTuple):
-    """What the car should do"""
-    speed: float  # from 0 (stopped) to 1 (full speed forward), negative: brake
-    steering: float  # from -1 (full left) to 1 (full right)
 
 
 class TargetTracker:
@@ -39,13 +33,14 @@ class TargetTracker:
         frame_height: int,
         stop_area: float = 0.1,
         steering_off: bool = False,
+        steering_offset: float = 0.0,
         motors_off: bool = False,
         control_period_ms: int = 50,
-        kp_steering: float = 1.5,
-        kd_steering: float = 0.05,
-        kp_speed: float = 0.2,
-        kd_speed: float = 0.05,
-        throttle_gain: float = 0.12,
+        kp_steering: float = 1.2,
+        kd_steering: float = 0.1,
+        kp_speed: float = 0.55,
+        kd_speed: float = 0.1,
+        throttle_gain: float = 0.14,
         brake_throttle: float = 0.8,
         brake_time_ms: int = 1000,
         lost_timeout_ms: int = 300,
@@ -62,6 +57,10 @@ class TargetTracker:
                 frame, above 0 and up to 1.
             steering_off: keep the wheels straight, to test the speed control
                 alone.
+            steering_offset: added to every steering command before it
+                reaches the servo, so that 0 drives straight. Same unit as the
+                steering, from -1 to 1. Positive: the wheels turn more to the
+                side that 1 turns them to.
             motors_off: compute the commands but do not apply them (neither
                 throttle nor steering).
             control_period_ms: time between two iterations of the control loop.
@@ -109,7 +108,13 @@ class TargetTracker:
         # True while the user holds the car stopped, see toggle_motors()
         self.force_stopped = False
 
+        # Last command, and whether it reached the motors: published with the
+        # estimate for the telemetry
+        self.command = Command(0.0, 0.0)
+        self.command_applied = False
+
         self.car = NvidiaRacecar()
+        self.steering_offset = steering_offset
         self._stop_car()
 
         self.stop_event = threading.Event()
@@ -157,8 +162,8 @@ class TargetTracker:
                 estimate = self.filter.predict(time.monotonic())
                 if self._is_target_lost():
                     estimate = None
-                self._publish_estimate(estimate)
                 self._control(estimate)
+                self._publish_estimate(estimate)
         except Exception:
             traceback.print_exc()
         finally:
@@ -183,8 +188,13 @@ class TargetTracker:
             self.last_seen_time = model_detection.timestamp
 
     def _publish_estimate(self, estimate: Optional[Detection]) -> None:
-        """Share the estimate used for control, None if the target is lost."""
-        self.state_estimates.append(StateEstimate(time.monotonic(), estimate))
+        """
+        Share the estimate used for control, None if the target is lost, and
+        the command that followed.
+        """
+        self.state_estimates.append(
+            StateEstimate(time.monotonic(), estimate, self.command, self.command_applied)
+        )
 
     def _is_target_lost(self) -> bool:
         """True if the object has not been seen for too long."""
@@ -290,20 +300,39 @@ class TargetTracker:
     def _send_command(self, command: Command) -> None:
         """Apply a command to the motors, unless they are disabled."""
         if self.motors_off:
+            self._record_command(command, applied=False)
             return
         if self.force_stopped:
             # The car is not driving: it must not brake when it is released
             self.brake_ready = False
             self.brake_start = None
             self._stop_car()
+            # Report what the controller wanted, not the stop
+            self._record_command(command, applied=False)
             return
-        self.car.steering = command.steering
+        self._set_steering(command.steering)
         self._set_throttle(command.speed)
+        self._record_command(command, applied=True)
 
     def _stop_car(self) -> None:
         """Stop the motors immediately and straighten the wheels."""
         self._set_throttle(0.0)
-        self.car.steering = 0.0
+        self._set_steering(0.0)
+        self._record_command(Command(0.0, 0.0), applied=True)
+
+    def _record_command(self, command: Command, applied: bool) -> None:
+        """Remember the last command, for the telemetry."""
+        self.command = command
+        self.command_applied = applied
+
+    def _set_steering(self, steering: float) -> None:
+        """
+        Turn the wheels, from -1 to 1, corrected by the steering offset.
+
+        Not with car.steering_offset: the car applies it only when the steering
+        changes, so never if the steering stays at 0.
+        """
+        self.car.steering = max(-1.0, min(steering + self.steering_offset, 1.0))
 
     def _set_throttle(self, throttle: float) -> None:
         """
