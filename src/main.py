@@ -36,7 +36,8 @@ def main() -> None:
         formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--host", default="192.168.1.100",
-                        help="IP address that receives the video stream")
+                        help="IP address that receives the video stream (MPEG-TS over\n"
+                             "UDP, with the telemetry as a KLV data stream)")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--detector", choices=["target", "qr"], default="target",
                         help="object to detect: target (CNN) or QR code (default: target)")
@@ -48,6 +49,9 @@ def main() -> None:
                              "the object is detected")
     parser.add_argument("--motors-off", action="store_true",
                         help="run everything but do not move the car")
+    parser.add_argument("--stop-area", type=float, default=0.1,
+                        help="stop when the object covers this fraction of the frame\n"
+                             "(default: 0.1). Also sent in the telemetry.")
     args = parser.parse_args()
 
     # Before starting the camera and the motors: loading the CNN takes a while
@@ -71,6 +75,7 @@ def main() -> None:
         port=args.port,
         vision_width=frame_width,
         vision_height=frame_height,
+        stop_area=args.stop_area,
     )
     worker = VisionWorker(pipeline, detector, model_detections)
     controller_class = RunAndStop if args.mode == "run_and_stop" else TargetTracker
@@ -79,6 +84,7 @@ def main() -> None:
         state_estimates,
         frame_width=frame_width,
         frame_height=frame_height,
+        stop_area=args.stop_area,
         steering_off=args.mode == "steering_off",
         motors_off=args.motors_off,
         control_period_ms=20,

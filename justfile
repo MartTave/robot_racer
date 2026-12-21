@@ -20,7 +20,7 @@ sync:
     @$current = mutagen sync list --template '{{{{range .}}{{{{.Beta.User}}@{{{{.Beta.Host}}{{{{end}}' {{session}} 2>$null; \
     if ($current -eq '{{jetson}}') { mutagen sync resume {{session}}; exit $LASTEXITCODE }; \
     if ($current) { mutagen sync terminate {{session}}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }; \
-    mutagen sync create --name={{session}} --ignore-vcs --ignore=.venv "{{justfile_directory()}}" "{{remote}}"; \
+    mutagen sync create --name={{session}} --ignore-vcs --ignore=.venv --ignore=target --ignore=__pycache__ "{{justfile_directory()}}" "{{remote}}"; \
     exit $LASTEXITCODE
 
 # Show sync status and conflicts
@@ -35,7 +35,11 @@ sync-stop:
 run host *args:
     ssh -t {{jetson}} 'cd {{folder}} && PATH=$HOME/.local/bin:$PATH uv run src/main.py --host {{host}} {{args}}'
 
-# Show the video stream on this PC (needs GStreamer; start before or after `just run`)
+# Show the video stream on this PC (needs GStreamer; start before or after `just run`). Also forwards the stream to telemetry_port for `just telemetry`
 [windows]
-view port="5000":
-    @$env:PATH += ';C:\gstreamer\1.0\msvc_x86_64\bin;C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'; gst-launch-1.0 udpsrc port={{port}} 'caps=application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96' ! rtph264depay ! h264parse ! avdec_h264 ! videoconvert ! autovideosink sync=false
+view port="5000" telemetry_port="5001":
+    @$env:PATH += ';C:\gstreamer\1.0\msvc_x86_64\bin;C:\Program Files\gstreamer\1.0\msvc_x86_64\bin'; gst-launch-1.0 udpsrc port={{port}} 'caps=video/mpegts,systemstream=true,packetsize=188' ! tee name=t t. ! queue ! tsdemux ! h264parse ! avdec_h264 ! videoconvert ! autovideosink sync=false t. ! queue ! udpsink host=127.0.0.1 port={{telemetry_port}} sync=false
+
+# Video and telemetry in one window, with recording and review (replaces `just view`, same port). Extra args go to the station, e.g. --open session.ts
+station port="5000" *args:
+    cargo run --release --manifest-path tools/station/Cargo.toml -- --port {{port}} {{args}}

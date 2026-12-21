@@ -13,6 +13,7 @@ gi.require_foreign("cairo")
 from gi.repository import Gst
 
 from control.state_estimate import StateEstimate
+from telemetry.telemetry import build_telemetry, encode_klv
 from vision.detector_interface import BoundingBox
 from vision.vision_worker import VisionResult
 
@@ -45,7 +46,9 @@ class GStreamerPipeline:
         Camera -> resize -> appsink -> vision worker
 
     Branch 2:
-        Camera -> overlay -> H264 encoder -> RTP/UDP
+        Camera -> overlay -> H264 encoder -> MPEG-TS -> UDP
+                     |                           ^
+                     +-> telemetry (KLV) --------+
     """
 
     def __init__(
@@ -63,7 +66,11 @@ class GStreamerPipeline:
         stream_width: int = 1280,
         stream_height: int = 720,
         camera_props: str = TRAINING_CAMERA_PROPS,
+        stop_area: float = 0.1,
     ) -> None:
+        """
+        stop_area: setpoint of the controller, only sent in the telemetry.
+        """
         Gst.init(None)
 
         self.host = host
@@ -90,9 +97,14 @@ class GStreamerPipeline:
         # Latest state estimate, written by the controller. Only read here.
         self.state_estimates = state_estimates
 
+        self.stop_area = stop_area
+        # Counts the telemetry packets, to spot lost ones
+        self.telemetry_seq = 0
+
         self.frame_id = 0
         self.running = False
         self.pipeline = None
+        self.telemetry_src = None
 
     def build(self) -> None:
 
@@ -153,20 +165,34 @@ class GStreamerPipeline:
                 bitrate=4000000
                 iframeinterval={self.fps}
             !
-            h264parse
+            h264parse config-interval=-1
             !
-            rtph264pay pt=96 config-interval=1
+            mux.
+
+            appsrc name=telemetry_src
+                   is-live=true
+                   format=time
+                   caps=meta/x-klv,parsed=true
+            !
+            queue
+            !
+            mux.
+
+            mpegtsmux name=mux alignment=7
             !
             udpsink host={self.host}
                     port={self.port}
                     sync=false
         """
+        # Third branch: telemetry. One KLV packet per video frame, pushed from
+        # on_draw_overlay. alignment=7: 7 TS packets (1316 bytes) per datagram.
 
         self.pipeline = Gst.parse_launch(pipeline_description)
 
         # Connect application callbacks
         vision_sink = self.pipeline.get_by_name("vision_sink")
         overlay = self.pipeline.get_by_name("overlay")
+        self.telemetry_src = self.pipeline.get_by_name("telemetry_src")
 
         vision_sink.connect("new-sample", self.on_new_sample)
         overlay.connect("draw", self.on_draw_overlay)
@@ -237,14 +263,19 @@ class GStreamerPipeline:
 
     def on_draw_overlay(self, overlay, context, timestamp, duration) -> None:
 
+        now = time.monotonic()
         # Don't display old results.
-        oldest = time.monotonic() - 0.5
+        oldest = now - 0.5
+
+        # Read each once, so that the overlay and the telemetry show the same
+        model_detection = self.model_detections[-1]
+        state_estimate = self.state_estimates[-1]
+        self._push_telemetry(now, model_detection, state_estimate, timestamp, duration)
 
         context.set_line_width(3)
         context.select_font_face("Sans")
         context.set_font_size(22)
 
-        model_detection = self.model_detections[-1]
         detection = model_detection.detection
 
         # Rate of the vision, in the top left corner
@@ -267,7 +298,6 @@ class GStreamerPipeline:
 
         # State estimate: dashed magenta, label below the box. Drawn last, so
         # that the detection shows through the gaps when the boxes coincide.
-        state_estimate = self.state_estimates[-1]
         estimate = state_estimate.detection
 
         if estimate is not None and state_estimate.timestamp >= oldest:
@@ -276,6 +306,36 @@ class GStreamerPipeline:
             )
             context.move_to(x1, min(self.stream_height - 8, y2 + 24))
             context.show_text("estimate")
+
+    def _push_telemetry(
+        self,
+        now: float,
+        model_detection: VisionResult,
+        state_estimate: StateEstimate,
+        pts: int,
+        duration: int,
+    ) -> None:
+        """
+        Send the telemetry of this frame, stamped with the frame's own PTS so
+        that the muxer puts it next to this exact image. Assumes the camera
+        segment starts at 0, as for live sources, so that PTS = running time.
+        """
+        message = build_telemetry(
+            self.telemetry_seq,
+            now,
+            model_detection,
+            state_estimate,
+            self.stop_area,
+            self.vision_width,
+            self.vision_height,
+        )
+        self.telemetry_seq += 1
+
+        buffer = Gst.Buffer.new_wrapped(encode_klv(message))
+        buffer.pts = pts
+        buffer.duration = duration
+        # Does not block: appsrc queues the buffer for its own thread
+        self.telemetry_src.emit("push-buffer", buffer)
 
     def _draw_box(
         self,
