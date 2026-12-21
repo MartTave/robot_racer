@@ -45,7 +45,11 @@ pub enum Field {
 }
 
 impl Field {
-    /// In display order: read row by row, two per row.
+    /// The plots, in display order: row by row, two per row. Width and
+    /// height are not plotted: the area already shows them.
+    pub const PLOTTED: [Field; 4] = [Field::Area, Field::Age, Field::CenterX, Field::CenterY];
+
+    /// The value table, in display order.
     pub const ALL: [Field; 6] = [
         Field::Area,
         Field::Age,

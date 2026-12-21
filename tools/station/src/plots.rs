@@ -35,7 +35,7 @@ pub struct PlotData {
 impl PlotData {
     /// x = pts - t0.
     pub fn build<'a>(points: impl IntoIterator<Item = &'a TelemetryPoint>, t0: f64) -> Self {
-        let mut panels: Vec<_> = Field::ALL.iter().map(|&f| (f, PanelData::default())).collect();
+        let mut panels: Vec<_> = Field::PLOTTED.iter().map(|&f| (f, PanelData::default())).collect();
         let mut filter_visible = false;
         for point in points {
             let x = point.pts - t0;
