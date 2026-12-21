@@ -6,7 +6,7 @@ from vision.detector_interface import Detection
 # In its own module so that it can be imported without the motor drivers.
 class Command(NamedTuple):
     """What the car should do"""
-    speed: float  # from 0 (stopped) to 1 (full speed forward), negative: brake
+    speed: float  # from -1 (full reverse) to 1 (full speed forward)
     steering: float  # from -1 (full left) to 1 (full right)
 
 

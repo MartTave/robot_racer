@@ -5,7 +5,7 @@ use std::hash::Hash;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, Color32, Id, RichText, Shape, Stroke};
-use egui_plot::{Line, LineStyle, Plot, PlotPoint, Points, VLine};
+use egui_plot::{HoverPosition, Line, LineStyle, Plot, PlotPoint, Points, VLine};
 
 use crate::session::TelemetryPoint;
 use crate::telemetry::Field;
@@ -45,6 +45,13 @@ impl Panel {
             Panel::Box(field) => field.title(),
             Panel::Throttle => "Throttle command (-1 brake, 1 full speed)",
             Panel::Steering => "Steering command (-1 full left, 1 full right)",
+        }
+    }
+
+    fn format(self, value: f64) -> String {
+        match self {
+            Panel::Box(field) => field.format(value),
+            Panel::Throttle | Panel::Steering => format!("{value:.3}"),
         }
     }
 }
@@ -196,7 +203,14 @@ pub fn show(
                 .auto_bounds([!fixed, true])
                 .allow_drag([!fixed, !fixed])
                 .allow_zoom([!fixed, !fixed])
-                .allow_scroll([!fixed, !fixed]);
+                .allow_scroll([!fixed, !fixed])
+                // Readout of the data point under the pointer
+                .label_formatter(move |pos| match pos {
+                    HoverPosition::NearDataPoint { plot_name, position, .. } if !plot_name.is_empty() => {
+                        Some(format!("{plot_name}\n{}\nt = {:.3} s", kind.format(position.y), position.x))
+                    }
+                    _ => None,
+                });
             if last_row {
                 plot = plot.x_axis_label(x_label);
             }
@@ -239,7 +253,7 @@ pub fn show(
                         .filled(true),
                 );
                 if let Some(x) = cursor {
-                    plot_ui.vline(VLine::new("frame shown", x).color(CURSOR_COLOR).width(1.0));
+                    plot_ui.vline(VLine::new("frame shown", x).color(CURSOR_COLOR).width(1.0).allow_hover(false));
                 }
                 if plot_ui.response().clicked() {
                     plot_ui.pointer_coordinate().map(|p| p.x)
