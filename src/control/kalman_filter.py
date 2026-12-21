@@ -86,7 +86,7 @@ class BoxKalmanFilter:
         center_initial_velocity: float = 1.0,
         distance_initial_velocity: float = 5.0,
         center_acceleration: float = 2.0,
-        distance_acceleration: float = 5.0,
+        distance_acceleration: float = 15.0,
     ) -> None:
         """
         All settings are standard deviations.
